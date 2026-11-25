@@ -190,7 +190,7 @@ tests/ (vitest + playwright)
 | 3 ✅ | **Pins** | Add/edit/delete pins with messages, private vs shared, realtime sync. |
 | 4 ✅ | **Directions** | Routing provider + `/api/route`, route layer, ETA/turns sheet, shared vs private access. |
 | 5 ✅ | **Stop suggestions** | Places provider + `/api/stops`, scoring, category filters, add-stop re-routing. |
-| 6 | **Polish & ship** | Mobile-first layout, PWA manifest, error/empty states, rate limiting, Playwright multi-user tests, deploy to Vercel. |
+| 6 ✅ | **Polish & ship** | Mobile-first layout, PWA manifest, error/empty states, rate limiting, Playwright multi-user tests, deploy to Vercel. *As built:* phone panel handle, safe areas, collapsed attribution; manifest + generated icons; error/global-error/404 pages; Postgres-backed API rate limits; security headers; Playwright two-user test using installed Chrome. Deploy is a README checklist (needs your Vercel/GitHub accounts). Still to do before a public launch: CAPTCHA on sign-up, own place-search servers or a paid API, ORS key, real-SMTP email test, optional CSP. |
 
 Phases 1–3 make a usable MVP; 4–5 are the navigation layer.
 

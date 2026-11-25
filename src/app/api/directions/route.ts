@@ -7,10 +7,11 @@ import {
   type DirectionsErrorCode,
 } from "@/lib/routing/types";
 import { getRoute, isRouteCached } from "@/lib/server/directions-service";
-import { RateLimiter } from "@/lib/server/memory";
-import { getSignedInUserId } from "@/lib/server/session";
+import { allowRequest } from "@/lib/server/rate-limit";
+import { getServerSession } from "@/lib/server/session";
 
-const limiter = new RateLimiter(20, 60_000);
+/** Route requests per user per minute (cached answers don't count). */
+const LIMIT_PER_MINUTE = 20;
 
 const fail = (error: DirectionsErrorCode, status: number) => Response.json({ error }, { status });
 
@@ -23,15 +24,17 @@ const straightLineM = (points: { lat: number; lng: number }[]) =>
  * Signed-in users only; keeps routing keys on the server.
  */
 export async function POST(request: Request) {
-  const userId = await getSignedInUserId();
-  if (!userId) return fail("unauthorized", 401);
+  const session = await getServerSession();
+  if (!session) return fail("unauthorized", 401);
 
   const parsed = routeRequestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return fail("invalid", 400);
   const req = parsed.data;
   if (straightLineM(waypointsOf(req)) > MAX_DISTANCE_M) return fail("too_far", 422);
 
-  if (!isRouteCached(req) && !limiter.allow(userId)) return fail("rate_limited", 429);
+  if (!isRouteCached(req) && !(await allowRequest(session, "directions", LIMIT_PER_MINUTE, 60))) {
+    return fail("rate_limited", 429);
+  }
 
   try {
     return Response.json((await getRoute(req)).route);

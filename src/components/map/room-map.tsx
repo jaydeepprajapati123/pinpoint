@@ -296,7 +296,16 @@ function RoomMapView({
         initialViewState={WORLD_VIEW}
         mapStyle={MAP_STYLE_URL}
         style={{ width: "100%", height: "100%" }}
-        onLoad={() => setLoaded(true)}
+        onLoad={(e) => {
+          // Collapse the attribution to its (i) button once the map has settled (MapLibre expands it
+          // when the attribution text arrives); otherwise it covers the map's bottom edge on phones.
+          // It stays one tap away, as the tile licence requires.
+          const map = e.target;
+          map.once("idle", () =>
+            map.getContainer().querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"),
+          );
+          setLoaded(true);
+        }}
         attributionControl={{ compact: true }}
         cursor={placing ? "crosshair" : undefined}
         onClick={onClick}

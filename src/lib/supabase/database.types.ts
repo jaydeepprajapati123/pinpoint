@@ -144,6 +144,7 @@ export type Database = {
       regenerate_room_code: { Args: { p_room_id: string }; Returns: string };
       is_room_member: { Args: { p_room_id: string }; Returns: boolean };
       shares_room_with: { Args: { p_user_id: string }; Returns: boolean };
+      consume_rate_limit: { Args: { p_bucket: string; p_window_seconds: number }; Returns: number };
       update_my_location: {
         Args: {
           p_room_id: string;

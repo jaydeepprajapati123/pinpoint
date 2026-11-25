@@ -2,25 +2,25 @@
 
 Share live location with a group in a room, pin places with messages, get directions, and find stops along the way. See [PLAN.md](PLAN.md) for the full plan.
 
-**Status:** Phases 0–5 and 1.5 done.
+**Status:** Phases 0–6 and 1.5 done (Phase 6: deploy is a checklist below; you run it).
 - Anonymous sign-in with a display name; create a room (8-character code), join by code or link, invite, leave, owner controls (new code, remove member, close room).
 - Live map (MapLibre + OpenFreeMap): share your location on/off per room, see everyone's position update live with accuracy circles and heading, online dots, and "last seen" for stale positions.
 - Guest-first accounts with an optional **Save your account** upgrade (email + password on the same user, so rooms and pins carry over), sign-in on other devices, forgot/reset password, and reminders for guests who own rooms.
 - Pins with messages: right-click / long-press the map (or **Add pin**), pick an icon and color, keep it private or share it with the room. Shared pins appear for everyone live.
 - Directions to any pin you can see: car, walk or bike, drawn on the map with distance, ETA and turn-by-turn steps.
-- Stop suggestions along a route (food, coffee, fuel, EV charging, hotel, restroom, ATM, pharmacy), ranked by real detour time; add one and the route goes through it.
-
-Next: Phase 6 (polish & ship).
+- Stop suggestions along a route (food, coffee, fuel, EV charging, hotel, restroom, ATM, pharmacy), ranked by real detour time; add one and the route goes through it.- Works as an installable app (PWA manifest + icons), phone-friendly room layout, error and 404 pages, shared rate limits, security headers, and Playwright tests with two real users.
 
 ## Setup
 
 1. **Create a Supabase project** at [supabase.com](https://supabase.com).
 2. **Turn on anonymous sign-ins:** Authentication → Sign In / Providers → *Allow anonymous sign-ins*.
-   (Before going public, also enable CAPTCHA under Authentication → Attack Protection, since anonymous sign-up is otherwise open.)
+   Anonymous sign-up is open to anyone with the URL. **Don't turn on Supabase CAPTCHA yet**: the app doesn't send a CAPTCHA token, so every sign-in would fail. Adding one (e.g. Cloudflare Turnstile) is on the launch checklist below.
 3. **Create the schema:** in the SQL Editor, run each file in [`supabase/migrations/`](supabase/migrations/) in name order:
    1. [`20261125000000_rooms.sql`](supabase/migrations/20261125000000_rooms.sql): profiles, rooms, membership.
    2. [`20261125010000_live_location.sql`](supabase/migrations/20261125010000_live_location.sql): live location and Realtime authorization.
    3. [`20261125020000_pins.sql`](supabase/migrations/20261125020000_pins.sql): pins.
+   4. [`20261125030000_guest_cleanup.sql`](supabase/migrations/20261125030000_guest_cleanup.sql): cleanup job for inactive guests (see below).
+   5. [`20261125040000_api_rate_limits.sql`](supabase/migrations/20261125040000_api_rate_limits.sql): shared rate limits for directions and stop search. Without it the app still works, but limits are counted per server instance.
 
    Only run the ones you haven't run yet.
 4. **Set up email accounts** (for *Save your account*):
@@ -92,9 +92,37 @@ select cron.schedule('cleanup-rooms', '0 3 * * *', 'select public.delete_stale_r
 | `npm run typecheck` | TypeScript only |
 | `npm test` | Unit tests (Vitest) |
 | `npm run test:db` | Runs the migrations in in-memory Postgres (PGlite) and checks the RPCs, RLS and Realtime policies as different users |
+| `npm run test:e2e` | Playwright: two real browser users join a room, share location, add shared/private pins, close it. Needs your Supabase env; creates anonymous users and a room per run. Uses installed Chrome; set `PLAYWRIGHT_BASE_URL` to test a server that's already running |
 | `node --env-file=.env.local scripts/simulate-member.mjs <CODE>` | Joins a room as a fake member who walks around and shares a location, and logs what it receives. Useful for testing the live map without a second device. Options: `--name`, `--seconds`, `--lat`/`--lng`, `--pin "Title"` (drops a shared pin), `--leave`. Creates an anonymous user each run. |
 
 `npm install`, `dev` and `build` also copy MapLibre's web worker into `public/vendor/` (git-ignored), because bundlers move the file MapLibre expects next to itself.
+
+## Deploying (Vercel)
+
+The app is ready to deploy; these steps need your accounts, so they're yours to run.
+
+1. **Push to GitHub** (the repo has no remote yet) and import it in [Vercel](https://vercel.com/new). Framework: Next.js; no build settings needed (`npm run build` also copies the MapLibre worker).
+2. **Environment variables** (Vercel → Settings → Environment Variables):
+   - Required: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+   - Recommended: `ORS_API_KEY` (directions), `NOMINATIM_URL` / `OVERPASS_URL` (your own place-search servers). The free public defaults are fair-use only.
+   - Optional: `NEXT_PUBLIC_MAP_STYLE_URL`.
+3. **Supabase**:
+   - Run all migrations (above), including `20261125040000_api_rate_limits.sql`.
+   - Authentication → URL Configuration: Site URL = your production URL; add `https://<your-domain>/**` to Redirect URLs.
+   - Custom SMTP for account emails; schedule the cleanup jobs with `pg_cron` (below).
+4. **Before inviting the public**:
+   - Add a CAPTCHA to sign-up (Cloudflare Turnstile → pass the token to `signInAnonymously`), then enable it in Supabase → Attack Protection.
+   - Consider a Content-Security-Policy (see the note in `next.config.ts`).
+   - Test the email flows (save account, reset password) with your real SMTP.
+5. **After deploying**: open the site on a phone (HTTPS gives real GPS), install it (Add to Home Screen), and run `PLAYWRIGHT_BASE_URL=https://<your-domain> npm run test:e2e` against it.
+
+## Production notes
+
+- **Installable app:** `/manifest.webmanifest` plus generated icons (`/icon/192`, `/icon/512`, `/apple-icon`). Phones offer "Add to Home Screen"; it opens full-screen. There's no offline mode (live location needs a connection anyway).
+- **Rate limits:** directions 20/min and stop searches 6/min per user, counted in Postgres (`consume_rate_limit`) so they hold across server instances; cached answers don't count. Pins are capped at 200 per member per room; location writes are throttled in the database.
+- **Security headers** on every response: `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options: DENY`, `Permissions-Policy` (location for this site only), HSTS.
+- **Error pages:** a friendly page for crashes (with Try again), a last-resort page if the app shell fails, and a 404.
+- **Phones:** the room's side panel has a handle to give it more of the screen, buttons are finger-sized, the map attribution collapses to an (i) button, and content respects the iPhone home indicator.
 
 ## How accounts work
 
@@ -180,6 +208,7 @@ src/
   proxy.ts                refreshes the Supabase auth cookie
 supabase/migrations/      schema, RPCs, RLS, Realtime authorization
 supabase/tests/           PGlite checks for the migrations (npm run test:db)
+tests/e2e/                Playwright multi-user tests (npm run test:e2e)
 ```
 
 DB types in `src/lib/supabase/database.types.ts` are hand-written for now. Once the Supabase CLI is linked, regenerate them with `npx supabase gen types typescript --linked`.

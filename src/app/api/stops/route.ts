@@ -3,8 +3,9 @@ import { getPlacesProvider } from "@/lib/places";
 import { getRoutingProvider } from "@/lib/routing";
 import { MAX_DISTANCE_M, NoRouteError } from "@/lib/routing/types";
 import { getRoute, routeCacheKey } from "@/lib/server/directions-service";
-import { RateLimiter, TtlCache } from "@/lib/server/memory";
-import { getSignedInUserId } from "@/lib/server/session";
+import { TtlCache } from "@/lib/server/memory";
+import { allowRequest } from "@/lib/server/rate-limit";
+import { getServerSession } from "@/lib/server/session";
 import { findStops } from "@/lib/stops/find";
 import { stopsRequestSchema, type StopsErrorCode, type StopsResponse } from "@/lib/stops/types";
 
@@ -12,8 +13,8 @@ import { stopsRequestSchema, type StopsErrorCode, type StopsResponse } from "@/l
 export const maxDuration = 60;
 
 const cache = new TtlCache<StopsResponse>(300, 15 * 60_000);
-// Place searches hit shared public servers; keep this low.
-const limiter = new RateLimiter(6, 60_000);
+/** Searches per user per minute (cached answers don't count); they hit shared public servers. */
+const LIMIT_PER_MINUTE = 6;
 
 const fail = (error: StopsErrorCode, status: number) => Response.json({ error }, { status });
 
@@ -22,8 +23,8 @@ const fail = (error: StopsErrorCode, status: number) => Response.json({ error },
  * Suggests up to 5 stops along the route, ranked by real detour time.
  */
 export async function POST(request: Request) {
-  const userId = await getSignedInUserId();
-  if (!userId) return fail("unauthorized", 401);
+  const session = await getServerSession();
+  if (!session) return fail("unauthorized", 401);
 
   const parsed = stopsRequestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return fail("invalid", 400);
@@ -35,7 +36,7 @@ export async function POST(request: Request) {
   const key = `${routeCacheKey(req)}|${req.category}|${req.at}`;
   const cached = cache.get(key);
   if (cached) return Response.json(cached);
-  if (!limiter.allow(userId)) return fail("rate_limited", 429);
+  if (!(await allowRequest(session, "stops", LIMIT_PER_MINUTE, 60))) return fail("rate_limited", 429);
 
   let route;
   try {

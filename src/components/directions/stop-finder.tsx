@@ -86,7 +86,7 @@ export function StopFinder({
         <h3 className="text-sm font-medium">Find a stop on the way</h3>
         <Button
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
           onClick={() => {
             onClear();
             setOpen(false);
