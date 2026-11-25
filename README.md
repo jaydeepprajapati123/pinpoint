@@ -1,0 +1,146 @@
+# Pinpoint
+
+Share live location with a group in a room, pin places with messages, get directions, and find stops along the way. See [PLAN.md](PLAN.md) for the full plan.
+
+**Status:** Phases 0–3 and 1.5 done.
+- Anonymous sign-in with a display name; create a room (8-character code), join by code or link, invite, leave, owner controls (new code, remove member, close room).
+- Live map (MapLibre + OpenFreeMap): share your location on/off per room, see everyone's position update live with accuracy circles and heading, online dots, and "last seen" for stale positions.
+- Guest-first accounts with an optional **Save your account** upgrade (email + password on the same user, so rooms and pins carry over), sign-in on other devices, forgot/reset password, and reminders for guests who own rooms.
+- Pins with messages: right-click / long-press the map (or **Add pin**), pick an icon and color, keep it private or share it with the room. Shared pins appear for everyone live.
+
+Directions come in Phase 4.
+
+## Setup
+
+1. **Create a Supabase project** at [supabase.com](https://supabase.com).
+2. **Turn on anonymous sign-ins:** Authentication → Sign In / Providers → *Allow anonymous sign-ins*.
+   (Before going public, also enable CAPTCHA under Authentication → Attack Protection, since anonymous sign-up is otherwise open.)
+3. **Create the schema:** in the SQL Editor, run each file in [`supabase/migrations/`](supabase/migrations/) in name order:
+   1. [`20261125000000_rooms.sql`](supabase/migrations/20261125000000_rooms.sql): profiles, rooms, membership.
+   2. [`20261125010000_live_location.sql`](supabase/migrations/20261125010000_live_location.sql): live location and Realtime authorization.
+   3. [`20261125020000_pins.sql`](supabase/migrations/20261125020000_pins.sql): pins.
+
+   Only run the ones you haven't run yet.
+4. **Set up email accounts** (for *Save your account*):
+   - Authentication → Sign In / Providers → **Email**: enabled, with **Confirm email** on.
+   - Authentication → URL Configuration: set **Site URL** to your app's URL, and add these **Redirect URLs**:
+     `http://localhost:3000/**` and your production URL followed by `/**`.
+   - Production: set up **custom SMTP** (Authentication → Emails → SMTP Settings). Supabase's built-in sender only sends a few emails per hour and is meant for testing.
+   - Recommended, so email links also work when opened on a different device (e.g. on your phone): in Authentication → Emails → Templates, change the link in **Change Email Address** and **Reset Password** to:
+
+     ```
+     Change Email Address:  {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email_change&next=/account?confirmed=1
+     Reset Password:        {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery&next=/auth/reset
+     ```
+
+     With the default templates, links only work in the browser where the email was requested.
+5. **Add your keys:** copy `.env.example` to `.env.local` and fill in the project URL and **publishable** key (Project Settings → API Keys).
+6. **Run it:**
+
+   ```bash
+   npm install
+   npm run dev
+   ```
+
+   Open http://localhost:3000. To try it with two people, open a second browser profile or a private window (each gets its own anonymous user).
+
+   Browsers only allow location on `https://` pages and `localhost`. To test on a phone, use an HTTPS tunnel or deploy a preview; `http://192.168.x.x:3000` won't get a location. In Chrome DevTools you can fake positions under **More tools → Sensors**.
+
+### Optional: another map style
+
+The map uses [OpenFreeMap](https://openfreemap.org) tiles (free, no key). To use another MapLibre style, set `NEXT_PUBLIC_MAP_STYLE_URL` in `.env.local`.
+
+### Optional: clean up inactive guests
+
+Guests who haven't been active for 30 days can be deleted. Rooms they own pass to another member first (or are deleted if they were alone). Saved accounts are never touched. With `pg_cron` enabled:
+
+```sql
+select cron.schedule('cleanup-guests', '30 3 * * *', 'select public.delete_inactive_guests()');
+```
+
+### Optional: clean up expired rooms
+
+Rooms with no activity for 7 days stop accepting joins. To delete them, enable the `pg_cron` extension and run:
+
+```sql
+select cron.schedule('cleanup-rooms', '0 3 * * *', 'select public.delete_stale_rooms()');
+```
+
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Dev server |
+| `npm run build` | Production build (also type-checks) |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | TypeScript only |
+| `npm test` | Unit tests (Vitest) |
+| `npm run test:db` | Runs the migrations in in-memory Postgres (PGlite) and checks the RPCs, RLS and Realtime policies as different users |
+| `node --env-file=.env.local scripts/simulate-member.mjs <CODE>` | Joins a room as a fake member who walks around and shares a location, and logs what it receives. Useful for testing the live map without a second device. Options: `--name`, `--seconds`, `--lat`/`--lng`, `--pin "Title"` (drops a shared pin), `--leave`. Creates an anonymous user each run. |
+
+`npm install`, `dev` and `build` also copy MapLibre's web worker into `public/vendor/` (git-ignored), because bundlers move the file MapLibre expects next to itself.
+
+## How accounts work
+
+- **Everyone starts as a guest** (Supabase anonymous sign-in): just a name, stored in a browser cookie. Refreshing or restarting the browser keeps you signed in; clearing site data, closing a private window or switching device does not.
+- **Save your account** (`/account`): enter an email → confirm the link (`/auth/confirm`) → choose a password. Supabase keeps the same user id throughout, so rooms, ownership and pins stay as they are. Until the email is confirmed nothing changes.
+- **Sign in** (`/sign-in`) on another device with the email and password. Signing in from a browser that has a guest session warns first, since that guest's rooms don't move over.
+- **Forgot password** (`/forgot-password`) emails a link that lands on `/auth/reset`.
+- **Reminders, not walls:** a *Guest · Save account* chip on the home page, a toast after a guest creates a room, a banner in rooms a guest owns, and an account item in the room menu. Guests get *Forget this device* instead of sign-out, with a warning that it can't be undone.
+- Whether a password has been set is tracked in the user's metadata (`has_password`), so a saved account that skipped the password step is asked again on `/account`.
+
+## How rooms work
+
+- **Codes** are 8 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`; look-alikes `0 O 1 I L` are never used. Input is case-insensitive and ignores spaces/dashes.
+- **Opening `/r/CODE` joins the room.** That's how invite links work; it's a no-op if you're already a member.
+- **Guessing is rate-limited:** 10 wrong codes in 10 minutes blocks joining for that user until the window passes.
+- **All validation happens in Postgres.** Tables are read-only to clients through Row Level Security (you only see rooms you're in, and profiles of people you share a room with). Writes go through `SECURITY DEFINER` functions: `set_profile`, `create_room`, `join_room`, `leave_room`, `regenerate_room_code`.
+- **When the owner leaves,** ownership passes to the earliest member; when the last member leaves, the room is deleted.
+
+## How live location works
+
+- **Sharing is per room** and off by default. Turning it on asks for location permission first; turning it off deletes your stored position.
+- **Sending:** the browser watches your position and sends it at most every 3 s, only when you've moved 10 m or more (or accuracy improved a lot), plus a heartbeat every 15 s while standing still. The database also drops updates less than 1 s apart.
+- **One write path:** positions go through `update_my_location()`, which only accepts them from members who are sharing. Only the last-known position is stored (no history).
+- **Delivery:** a trigger on `member_locations` sends each change to the private Realtime channel `room:<room id>` (Broadcast from Database). The `user_id` in each message comes from the database, and clients have no permission to send broadcasts, so a member can't post a position as someone else.
+- **Who can listen:** RLS on `realtime.messages` lets only room members join `room:<id>`, for broadcasts and presence (the online dots).
+- **Late joiners and reconnects** load last-known positions from `member_locations`, then follow the live updates.
+- **Freshness:** a position under 45 s old counts as live; after 5 minutes the marker fades and shows "last seen".
+- **Known limit:** phones pause location when the screen locks or the browser is in the background, so a member's marker goes stale until they come back. A native wrapper would fix that later (see PLAN.md).
+
+## How pins work
+
+- **Private pins** are visible only to their creator; **shared pins** to everyone in the room. RLS enforces this, so a private pin never reaches anyone else's browser.
+- **Writes:** clients insert/update/delete `pins` directly. RLS and column grants allow only: adding pins in rooms you belong to, editing/deleting your own pins, and (for the room owner) removing shared pins. The creator is always taken from the session and can't be changed.
+- **Live updates:** a trigger broadcasts shared pins on the room channel (`pin_upserted`, `pin_removed`). Making a shared pin private sends `pin_removed`, so it disappears for everyone else.
+- **Leaving a room deletes your pins in it.** Each member can have up to 200 pins per room.
+
+## Project layout
+
+```
+src/
+  app/                    page.tsx (home), r/[code]/page.tsx (room)
+  components/
+    auth/                 AuthProvider (anonymous session + profile), NameForm
+    home/                 create / join forms, your rooms
+    map/                  RoomMap (MapLibre, client-only), member markers
+    pins/                 pin marker, popup details, add/edit dialog, pin list
+    room/                 room view, live room layout, share toggle, header + menu, member list, dialogs
+    ui/                   shadcn/ui components
+  hooks/
+    use-room.ts           loads a room and keeps it in sync via Supabase Realtime
+    use-room-channel.ts   live positions + shared pins (broadcast) and presence for a room
+    use-location-sharing.ts  watches the device position and sends it, throttled
+  lib/
+    supabase/             browser + server clients, DB types
+    room-code.ts          normalize / validate / format codes
+    rooms.ts              room data access
+    locations.ts          location data access + payload parsing
+    pins.ts               pin data access, icons/colors, form + payload schemas
+    geo/                  distance, accuracy circles, send throttling, freshness
+  proxy.ts                refreshes the Supabase auth cookie
+supabase/migrations/      schema, RPCs, RLS, Realtime authorization
+supabase/tests/           PGlite checks for the migrations (npm run test:db)
+```
+
+DB types in `src/lib/supabase/database.types.ts` are hand-written for now. Once the Supabase CLI is linked, regenerate them with `npx supabase gen types typescript --linked`.
