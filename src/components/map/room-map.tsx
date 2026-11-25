@@ -12,7 +12,7 @@ import {
   type MapLayerTouchEvent,
   type MapRef,
 } from "@vis.gl/react-maplibre";
-import { LocateFixed, Users } from "lucide-react";
+import { LocateFixed, Plus, Users } from "lucide-react";
 import { getVersion, setWorkerUrl } from "maplibre-gl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Feature, FeatureCollection, LineString, Point, Polygon } from "geojson";
@@ -24,6 +24,9 @@ import { MAP_STYLE_URL } from "@/lib/map-style";
 import type { Pin } from "@/lib/pins";
 import { PinDetails } from "@/components/pins/pin-details";
 import { PinMarker } from "@/components/pins/pin-marker";
+import { formatDetour } from "@/lib/stops/client";
+import type { StopSuggestion } from "@/lib/stops/types";
+import { cn } from "@/lib/utils";
 import { MemberMarker } from "./member-marker";
 
 export type MapPerson = {
@@ -42,7 +45,7 @@ export type MapPin = {
   canDelete: boolean;
 };
 
-type Selection = { kind: "member" | "pin"; id: string };
+type Selection = { kind: "member" | "pin" | "suggestion"; id: string };
 
 /** Fly to a member or pin and open its popup; `nonce` lets the same thing be focused twice. */
 export type MapFocus = (Selection & { nonce: number }) | null;
@@ -61,6 +64,10 @@ type Props = {
   onDirections: (pin: Pin) => void;
   /** Route to draw; the map re-frames whenever `nonce` changes. */
   route: { coordinates: [number, number][]; nonce: number } | null;
+  /** Suggested stops to show; the map frames them whenever `nonce` changes. */
+  suggestions: { items: StopSuggestion[]; target: { lat: number; lng: number }; nonce: number } | null;
+  /** Null when no more stops can be added. */
+  onAddSuggestion: ((suggestion: StopSuggestion) => void) | null;
 };
 
 const LONG_PRESS_MS = 550;
@@ -116,6 +123,8 @@ function RoomMapView({
   onDeletePin,
   onDirections,
   route,
+  suggestions,
+  onAddSuggestion,
 }: Props) {
   const mapRef = useRef<MapRef>(null);
   const [loaded, setLoaded] = useState(false);
@@ -126,6 +135,8 @@ function RoomMapView({
   const selectedPerson =
     selection?.kind === "member" ? people.find((p) => p.userId === selection.id) : undefined;
   const selectedPin = selection?.kind === "pin" ? pins.find((p) => p.pin.id === selection.id) : undefined;
+  const selectedSuggestion =
+    selection?.kind === "suggestion" ? suggestions?.items.find((s) => s.id === selection.id) : undefined;
   const me = people.find((p) => p.isMe) ?? null;
 
   const accuracyCircles = useMemo<FeatureCollection<Polygon, { color: string }>>(
@@ -208,13 +219,32 @@ function RoomMapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, routeNonce]);
 
-  // Fly to a member or pin picked from the list.
+  // Frame each new set of suggestions together with the spot they were searched around.
+  const suggestionsNonce = suggestions?.nonce;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!loaded || !map || !suggestions || suggestions.items.length === 0) return;
+    const pts = [suggestions.target, ...suggestions.items];
+    map.fitBounds(
+      [
+        [Math.min(...pts.map((p) => p.lng)), Math.min(...pts.map((p) => p.lat))],
+        [Math.max(...pts.map((p) => p.lng)), Math.max(...pts.map((p) => p.lat))],
+      ],
+      { padding: FIT_PADDING, maxZoom: 16 },
+    );
+    // Only when new suggestions arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, suggestionsNonce]);
+
+  // Fly to a member, pin or suggestion picked from a list.
   useEffect(() => {
     if (!loaded || !focus) return;
     const target =
       focus.kind === "member"
         ? people.find((p) => p.userId === focus.id)?.location
-        : pins.find((p) => p.pin.id === focus.id)?.pin;
+        : focus.kind === "pin"
+          ? pins.find((p) => p.pin.id === focus.id)?.pin
+          : suggestions?.items.find((s) => s.id === focus.id);
     const map = mapRef.current;
     if (!target || !map) return;
     map.flyTo({ center: [target.lng, target.lat], zoom: Math.max(map.getZoom(), CLOSE_ZOOM) });
@@ -380,6 +410,69 @@ function RoomMapView({
             maxWidth="240px"
           >
             <PersonDetails person={selectedPerson} now={now} />
+          </Popup>
+        )}
+
+        {suggestions?.items.map((s, i) => (
+          <Marker
+            key={s.id}
+            longitude={s.lng}
+            latitude={s.lat}
+            anchor="center"
+            style={{ zIndex: 3 }}
+            onClick={(e) => {
+              e.originalEvent.stopPropagation();
+              setSelection({ kind: "suggestion", id: s.id });
+            }}
+          >
+            <button
+              type="button"
+              aria-label={`Suggested stop ${i + 1}: ${s.name}`}
+              className={cn(
+                "flex size-7 cursor-pointer items-center justify-center rounded-full border-2 border-white bg-violet-600 text-xs font-semibold text-white shadow-md transition-transform",
+                selectedSuggestion?.id === s.id && "scale-125",
+              )}
+            >
+              {i + 1}
+            </button>
+          </Marker>
+        ))}
+
+        {selectedSuggestion && (
+          <Popup
+            longitude={selectedSuggestion.lng}
+            latitude={selectedSuggestion.lat}
+            anchor="top"
+            offset={18}
+            onClose={() => setSelection(null)}
+            closeButton={false}
+            maxWidth="260px"
+          >
+            <div className="flex w-56 flex-col gap-1.5 text-foreground">
+              <p className="text-sm leading-snug font-medium break-words">{selectedSuggestion.name}</p>
+              <p className="text-xs text-muted-foreground">
+                {formatDetour(selectedSuggestion.detourS)} detour
+                {selectedSuggestion.detail && ` · ${selectedSuggestion.detail}`}
+              </p>
+              {selectedSuggestion.address && (
+                <p className="text-xs text-muted-foreground">{selectedSuggestion.address}</p>
+              )}
+              {selectedSuggestion.openingHours && (
+                <p className="text-xs text-muted-foreground">Hours: {selectedSuggestion.openingHours}</p>
+              )}
+              {onAddSuggestion && (
+                <Button
+                  size="sm"
+                  className="self-start"
+                  onClick={() => {
+                    onAddSuggestion(selectedSuggestion);
+                    setSelection(null);
+                  }}
+                >
+                  <Plus /> Add stop
+                </Button>
+              )}
+            </div>
           </Popup>
         )}
 

@@ -2,14 +2,15 @@
 
 Share live location with a group in a room, pin places with messages, get directions, and find stops along the way. See [PLAN.md](PLAN.md) for the full plan.
 
-**Status:** Phases 0–4 and 1.5 done.
+**Status:** Phases 0–5 and 1.5 done.
 - Anonymous sign-in with a display name; create a room (8-character code), join by code or link, invite, leave, owner controls (new code, remove member, close room).
 - Live map (MapLibre + OpenFreeMap): share your location on/off per room, see everyone's position update live with accuracy circles and heading, online dots, and "last seen" for stale positions.
 - Guest-first accounts with an optional **Save your account** upgrade (email + password on the same user, so rooms and pins carry over), sign-in on other devices, forgot/reset password, and reminders for guests who own rooms.
 - Pins with messages: right-click / long-press the map (or **Add pin**), pick an icon and color, keep it private or share it with the room. Shared pins appear for everyone live.
 - Directions to any pin you can see: car, walk or bike, drawn on the map with distance, ETA and turn-by-turn steps.
+- Stop suggestions along a route (food, coffee, fuel, EV charging, hotel, restroom, ATM, pharmacy), ranked by real detour time; add one and the route goes through it.
 
-Stop suggestions come in Phase 5.
+Next: Phase 6 (polish & ship).
 
 ## Setup
 
@@ -53,6 +54,13 @@ Directions work out of the box using the free [FOSSGIS OSRM](https://routing.ope
 
 - `ORS_API_KEY`: an [OpenRouteService](https://openrouteservice.org/dev/#/signup) key (free plan: 2,000 directions/day).
 - `OSRM_URL`: your own OSRM server.
+
+### Optional: place search servers
+
+Stop suggestions use OpenStreetMap data from the public [Nominatim](https://nominatim.org) and [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) servers. They're free but fair-use only, and Overpass is often overloaded, so searches can be slow or fail at busy times. For real traffic, run your own (or put a paid places API behind `PlacesProvider` in `src/lib/places/`) and set:
+
+- `NOMINATIM_URL`: your Nominatim server.
+- `OVERPASS_URL`: your Overpass server(s), comma-separated.
 
 ### Optional: another map style
 
@@ -129,24 +137,34 @@ select cron.schedule('cleanup-rooms', '0 3 * * *', 'select public.delete_stale_r
 - The browser calls `POST /api/directions`, which only serves signed-in users, validates the request, allows 20 requests per minute per user, caches routes for 10 minutes and keeps provider keys on the server. The rate limit and cache are in memory per server instance (best effort on serverless).
 - Car / Walk / Bike, total distance and time, arrival time, and turn-by-turn steps. If the pin is deleted or made private while you're looking at the route, the panel closes.
 
+## How stop suggestions work
+
+- With a route open, press **Find a stop on the way**, pick a category and (on longer trips) where: halfway, or in 30 min / 1 h / 2 h / 3 h.
+- `POST /api/stops` recomputes the route on the server, takes the point at that time/distance, and searches places within 300 m–1 km (walk/bike/car) of a stretch of route around it: Nominatim first, Overpass if Nominatim finds fewer than 3.
+- For the 20 candidates nearest that point it gets real travel times in one OSRM table call and computes each detour: time(leg start → place → leg end) − time(leg start → leg end).
+- Ranking: smallest detour, then closeness to the chosen point, with a small bonus for known opening hours (OpenStreetMap has no ratings). The top 5 appear in the panel and as numbered markers.
+- **Add** saves the place as a pin (shared with the room if the destination pin is shared) and re-routes through it; up to 3 stops. Removing a stop from the route keeps its pin.
+- Signed-in users only, 6 searches per minute per user, results cached 15 minutes.
+
 ## Project layout
 
 ```
 src/
-  app/                    page.tsx (home), r/[code]/page.tsx (room), api/directions/route.ts
+  app/                    page.tsx (home), r/[code]/page.tsx (room), api/directions, api/stops
   components/
     auth/                 AuthProvider (anonymous session + profile), NameForm
     home/                 create / join forms, your rooms
     map/                  RoomMap (MapLibre, client-only), member markers
     pins/                 pin marker, popup details, add/edit dialog, pin list
-    directions/           directions panel (mode, ETA, steps)
+    directions/           directions panel (mode, ETA, steps, stops), stop finder
     room/                 room view, live room layout, share toggle, header + menu, member list, dialogs
     ui/                   shadcn/ui components
   hooks/
     use-room.ts           loads a room and keeps it in sync via Supabase Realtime
     use-room-channel.ts   live positions + shared pins (broadcast) and presence for a room
     use-location-sharing.ts  watches the device position and sends it, throttled
-    use-directions.ts     route to a pin from your position
+    use-directions.ts     route to a pin from your position, through optional stops
+    use-stop-finder.ts    stop search for the current route
   lib/
     supabase/             browser + server clients, DB types
     room-code.ts          normalize / validate / format codes
@@ -156,7 +174,9 @@ src/
     geo/                  distance, accuracy circles, send throttling, freshness
     routing/              RoutingProvider interface, OpenRouteService + OSRM providers
     directions.ts         /api/directions client + distance/duration formatting
-    server/memory.ts      in-memory TTL cache and rate limiter
+    server/               in-memory cache + rate limiter, shared route cache, session helper
+    places/               PlacesProvider: Nominatim, Overpass, fallback chain
+    stops/                stop categories, route geometry, ranking, findStops, /api/stops client
   proxy.ts                refreshes the Supabase auth cookie
 supabase/migrations/      schema, RPCs, RLS, Realtime authorization
 supabase/tests/           PGlite checks for the migrations (npm run test:db)

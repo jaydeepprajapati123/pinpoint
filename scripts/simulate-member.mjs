@@ -97,6 +97,11 @@ const timer = setInterval(async () => {
     p_speed_mps: STEP_M / 4,
   });
   log(error ? `send failed    ${error.message}` : `sent           ${lat.toFixed(5)},${lng.toFixed(5)}${data ? "" : " (dropped)"}`);
+  // Sharing was turned off for us, or we're no longer in the room (removed, room closed): stop.
+  if (error?.message.includes("not_sharing")) {
+    log("no longer sharing in this room; stopping");
+    void stop();
+  }
 }, 4_000);
 
 let stopping = false;

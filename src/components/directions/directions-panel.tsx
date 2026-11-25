@@ -52,6 +52,8 @@ export function DirectionsPanel({
   onModeChange,
   onRefresh,
   onClose,
+  onRemoveStop,
+  children,
 }: {
   state: Exclude<DirectionsState, { status: "idle" }>;
   mode: TravelMode;
@@ -59,6 +61,9 @@ export function DirectionsPanel({
   onModeChange: (mode: TravelMode) => void;
   onRefresh: () => void;
   onClose: () => void;
+  onRemoveStop: (pinId: string) => void;
+  /** Extra content under the summary (the stop finder). */
+  children?: React.ReactNode;
 }) {
   const busy = state.status === "locating" || state.status === "loading";
 
@@ -142,22 +147,51 @@ export function DirectionsPanel({
             </Button>
           </div>
 
-          <ol className="flex flex-col border-t pt-1">
-            {state.route.steps.map((step, i) => {
-              const Icon = MANEUVER_ICON[step.maneuver];
-              return (
-                <li key={i} className="flex items-start gap-2.5 py-1.5 text-sm">
-                  <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="min-w-0 flex-1">{step.instruction}</span>
-                  {step.distanceM > 0 && (
-                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                      {formatDistance(step.distanceM)}
-                    </span>
-                  )}
+          {state.stops.length > 0 && (
+            <ol className="flex flex-col gap-1" aria-label="Stops on the way">
+              {state.stops.map((stop, i) => (
+                <li key={stop.pinId} className="flex items-center gap-2 text-sm">
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground">
+                    {i + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">Stop: {stop.title}</span>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => onRemoveStop(stop.pinId)}
+                    aria-label={`Remove ${stop.title} from the route`}
+                    title="Remove from the route (the pin stays)"
+                  >
+                    <X />
+                  </Button>
                 </li>
-              );
-            })}
-          </ol>
+              ))}
+            </ol>
+          )}
+
+          {children}
+
+          <details open className="group border-t pt-1">
+            <summary className="cursor-pointer py-1 text-xs font-medium text-muted-foreground select-none">
+              Turn-by-turn · {state.route.steps.length} steps
+            </summary>
+            <ol className="flex flex-col">
+              {state.route.steps.map((step, i) => {
+                const Icon = MANEUVER_ICON[step.maneuver];
+                return (
+                  <li key={i} className="flex items-start gap-2.5 py-1.5 text-sm">
+                    <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="min-w-0 flex-1">{step.instruction}</span>
+                    {step.distanceM > 0 && (
+                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                        {formatDistance(step.distanceM)}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </details>
 
           <p className="text-[11px] text-muted-foreground">
             Route by {state.route.provider} · map data © OpenStreetMap contributors. Check road signs; routes
