@@ -1,6 +1,8 @@
 import {
   NoRouteError,
+  waypointsOf,
   type Maneuver,
+  type Point,
   type RouteRequest,
   type RouteStep,
   type RoutingProvider,
@@ -13,11 +15,15 @@ import {
  */
 export const FOSSGIS_OSRM_URL = "https://routing.openstreetmap.de";
 
-const PATHS: Record<TravelMode, string> = {
-  car: "routed-car/route/v1/driving",
-  walk: "routed-foot/route/v1/foot",
-  bike: "routed-bike/route/v1/bike",
+const PROFILES: Record<TravelMode, string> = {
+  car: "routed-car/{service}/v1/driving",
+  walk: "routed-foot/{service}/v1/foot",
+  bike: "routed-bike/{service}/v1/bike",
 };
+
+const servicePath = (mode: TravelMode, service: "route" | "table") => PROFILES[mode].replace("{service}", service);
+const coordList = (points: Point[]) => points.map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join(";");
+const HEADERS = { "User-Agent": "Pinpoint/0.1 (group location sharing app)" };
 
 type OsrmStep = {
   distance: number;
@@ -34,20 +40,16 @@ type OsrmResponse = {
     distance: number;
     duration: number;
     geometry: { coordinates: [number, number][] };
-    legs: { steps: OsrmStep[] }[];
+    legs: { distance: number; duration: number; steps: OsrmStep[] }[];
   }[];
 };
 
 export function createOsrmProvider(baseUrl = FOSSGIS_OSRM_URL): RoutingProvider {
   return {
     name: baseUrl === FOSSGIS_OSRM_URL ? "OSRM (FOSSGIS)" : "OSRM",
-    async route({ from, to, mode }: RouteRequest, signal: AbortSignal) {
-      const coords = `${from.lng},${from.lat};${to.lng},${to.lat}`;
-      const url = `${baseUrl}/${PATHS[mode]}/${coords}?overview=full&geometries=geojson&steps=true`;
-      const res = await fetch(url, {
-        signal,
-        headers: { "User-Agent": "Pinpoint/0.1 (group location sharing app)" },
-      });
+    async route(request: RouteRequest, signal: AbortSignal) {
+      const url = `${baseUrl}/${servicePath(request.mode, "route")}/${coordList(waypointsOf(request))}?overview=full&geometries=geojson&steps=true`;
+      const res = await fetch(url, { signal, headers: HEADERS });
       const body = (await res.json().catch(() => null)) as OsrmResponse | null;
       if (body?.code === "NoRoute" || body?.code === "NoSegment") throw new NoRouteError(body.message);
       if (!res.ok || !body || body.code !== "Ok" || !body.routes?.[0]) {
@@ -59,8 +61,19 @@ export function createOsrmProvider(baseUrl = FOSSGIS_OSRM_URL): RoutingProvider 
         durationS: route.duration,
         coordinates: route.geometry.coordinates,
         steps: route.legs.flatMap((leg) => leg.steps).map(toStep),
+        legs: route.legs.map((leg) => ({ distanceM: leg.distance, durationS: leg.duration })),
         provider: this.name,
       };
+    },
+
+    async matrix(points, sources, destinations, mode, signal) {
+      const url = `${baseUrl}/${servicePath(mode, "table")}/${coordList(points)}?sources=${sources.join(";")}&destinations=${destinations.join(";")}&annotations=duration`;
+      const res = await fetch(url, { signal, headers: HEADERS });
+      const body = (await res.json().catch(() => null)) as { code?: string; durations?: (number | null)[][] } | null;
+      if (!res.ok || body?.code !== "Ok" || !body.durations) {
+        throw new Error(`OSRM table ${res.status}: ${body?.code ?? "bad response"}`);
+      }
+      return body.durations;
     },
   };
 }

@@ -1,5 +1,6 @@
 import {
   NoRouteError,
+  waypointsOf,
   type Maneuver,
   type RouteRequest,
   type RoutingProvider,
@@ -8,6 +9,7 @@ import {
 
 /** OpenRouteService (free key at openrouteservice.org; 2,000 directions requests/day on the free plan). */
 const ORS_URL = "https://api.openrouteservice.org/v2/directions";
+const ORS_MATRIX_URL = "https://api.openrouteservice.org/v2/matrix";
 
 const PROFILES: Record<TravelMode, string> = {
   car: "driving-car",
@@ -39,7 +41,11 @@ type OrsResponse = {
     geometry: { coordinates: [number, number][] };
     properties: {
       summary: { distance?: number; duration?: number };
-      segments: { steps: { instruction: string; distance: number; duration: number; type: number }[] }[];
+      segments: {
+        distance?: number;
+        duration?: number;
+        steps: { instruction: string; distance: number; duration: number; type: number }[];
+      }[];
     };
   }[];
 };
@@ -50,7 +56,8 @@ const NO_ROUTE_CODES = new Set([2009, 2010, 2099]);
 export function createOrsProvider(apiKey: string): RoutingProvider {
   return {
     name: "OpenRouteService",
-    async route({ from, to, mode }: RouteRequest, signal: AbortSignal) {
+    async route(request: RouteRequest, signal: AbortSignal) {
+      const { mode } = request;
       const res = await fetch(`${ORS_URL}/${PROFILES[mode]}/geojson`, {
         method: "POST",
         signal,
@@ -60,10 +67,7 @@ export function createOrsProvider(apiKey: string): RoutingProvider {
           Accept: "application/geo+json",
         },
         body: JSON.stringify({
-          coordinates: [
-            [from.lng, from.lat],
-            [to.lng, to.lat],
-          ],
+          coordinates: waypointsOf(request).map((p) => [p.lng, p.lat]),
           instructions: true,
         }),
       });
@@ -87,8 +91,26 @@ export function createOrsProvider(apiKey: string): RoutingProvider {
             maneuver: TYPE_MANEUVER[step.type] ?? "straight",
           })),
         ),
+        legs: segments.map((s) => ({ distanceM: s.distance ?? 0, durationS: s.duration ?? 0 })),
         provider: this.name,
       };
+    },
+
+    async matrix(points, sources, destinations, mode, signal) {
+      const res = await fetch(`${ORS_MATRIX_URL}/${PROFILES[mode]}`, {
+        method: "POST",
+        signal,
+        headers: { Authorization: apiKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          locations: points.map((p) => [p.lng, p.lat]),
+          sources,
+          destinations,
+          metrics: ["duration"],
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as { durations?: (number | null)[][] } | null;
+      if (!res.ok || !body?.durations) throw new Error(`ORS matrix ${res.status}`);
+      return body.durations;
     },
   };
 }

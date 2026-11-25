@@ -70,6 +70,13 @@ A web app where people join a **room** with an 8-character code, share their **l
   4. **Score** = rating × log(review count) − detour penalty − distance-from-target penalty (+ open-now bonus).
   5. Return top 5 with detour minutes, rating, open-now.
 - "Add stop" → recompute route with a waypoint; if the destination pin is shared, the stop is shared with the room too.
+- **As built:**
+  - Categories: Food, Coffee, Fuel, EV charging, Hotel, Restroom, ATM, Pharmacy (Restaurant merged into Food). "Around": Halfway, plus In 30 min / 1 h / 2 h / 3 h when they fall inside the trip.
+  - Places: `PlacesProvider` interface over OpenStreetMap data. Nominatim (fast, bounded box search, filtered to the right place type and to within 1 km / 500 m / 300 m of the route for car / bike / walk) first; Overpass (corridor search) when Nominatim finds fewer than 3. The public servers are fair-use and Overpass is often overloaded, so production needs a self-hosted instance or a paid API (Google Places / Geoapify) behind the same interface.
+  - Detours: one OSRM table (or ORS matrix) call for the 20 candidates nearest the target, on the leg the target falls on.
+  - Score (OSM has no ratings): detour + up to 5 min for distance from the target − 1 min if opening hours are known. Top 5.
+  - Add stop: saves the place as a pin (shared if the destination pin is shared, else private) and re-routes through it (up to 3 stops). Removing a stop from the route keeps the pin. *(No `route_stops` table: pins already carry visibility, realtime and RLS.)*
+  - `POST /api/stops`: signed-in users only, 6 searches/min per user, 15-min cache, shares the route cache with `/api/directions`.
 
 ### 2.6 Accounts: guest → saved account
 **Why:** a guest (anonymous) session survives refreshes and browser restarts (400-day auth cookie), but it is lost for good if the user clears site data, closes a private window, switches device/browser, or Safari drops the cookie after ~7 days without a visit. The guest then becomes a new user and loses room ownership and private pins.
@@ -120,13 +127,12 @@ pins             (id uuid pk, room_id, owner_id default auth.uid(), lat, lng, ti
                   message (≤500), icon, color, visibility text check (visibility in ('private','room')),
                   created_at, updated_at, fk (room_id, owner_id) -> room_members on delete cascade)
 
-route_stops      (id uuid pk, pin_id, added_by, place_provider_id, name, category,
-                  position geography(Point), order_index, visibility, created_at)
+-- route_stops (planned) was dropped: stops are saved as pins (see §2.5).
 ```
 
 **RLS rules (summary)**
 - `rooms`, `room_members`, `member_locations`: readable only if you are a member of that room.
-- `pins` / `route_stops`: readable if `visibility = 'room'` and you are a member, **or** you are the owner.
+- `pins`: readable if `visibility = 'room'` and you are a member, **or** you are the owner.
 - Writes only by the row owner (owner/admin for room settings).
 - Realtime channel authorization via RLS on `realtime.messages` (membership check).
 - Join-by-code goes through a `security definer` RPC `join_room(code)` so codes can't be enumerated with a plain select.
@@ -183,7 +189,7 @@ tests/ (vitest + playwright)
 | 2 ✅ | **Map & live location** | Map view, geolocation hook with throttling, Realtime broadcast + presence, share on/off toggle, last-known persistence, stale indicators. |
 | 3 ✅ | **Pins** | Add/edit/delete pins with messages, private vs shared, realtime sync. |
 | 4 ✅ | **Directions** | Routing provider + `/api/route`, route layer, ETA/turns sheet, shared vs private access. |
-| 5 | **Stop suggestions** | Places provider + `/api/stops`, scoring, category filters, add-stop re-routing. |
+| 5 ✅ | **Stop suggestions** | Places provider + `/api/stops`, scoring, category filters, add-stop re-routing. |
 | 6 | **Polish & ship** | Mobile-first layout, PWA manifest, error/empty states, rate limiting, Playwright multi-user tests, deploy to Vercel. |
 
 Phases 1–3 make a usable MVP; 4–5 are the navigation layer.

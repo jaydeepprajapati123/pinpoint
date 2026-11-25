@@ -19,14 +19,23 @@ export const MANEUVERS = [
 ] as const;
 export type Maneuver = (typeof MANEUVERS)[number];
 
-const point = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
+export const pointSchema = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
+export type Point = z.infer<typeof pointSchema>;
+
+/** Straight-line limit for a trip; longer ones are almost certainly a mistake and expensive to route. */
+export const MAX_DISTANCE_M = 1_500_000;
+
+/** Stops you can add along a route. */
+export const MAX_VIA = 3;
 
 export const routeRequestSchema = z.object({
-  from: point,
-  to: point,
+  from: pointSchema,
+  to: pointSchema,
+  /** Stops to pass through, in order. */
+  via: z.array(pointSchema).max(MAX_VIA).default([]),
   mode: z.enum(TRAVEL_MODES),
 });
-export type RouteRequest = z.infer<typeof routeRequestSchema>;
+export type RouteRequest = z.input<typeof routeRequestSchema>;
 
 export const routeStepSchema = z.object({
   instruction: z.string(),
@@ -42,6 +51,8 @@ export const routeSchema = z.object({
   /** GeoJSON LineString coordinates: [lng, lat]. */
   coordinates: z.array(z.tuple([z.number(), z.number()])).min(2),
   steps: z.array(routeStepSchema),
+  /** One leg per hop between waypoints (from → via… → to). */
+  legs: z.array(z.object({ distanceM: z.number(), durationS: z.number() })).min(1),
   /** Which provider answered (shown in the attribution). */
   provider: z.string(),
 });
@@ -59,7 +70,21 @@ export class NoRouteError extends Error {
   }
 }
 
+/** Waypoints of a request in travel order: from, via…, to. */
+export const waypointsOf = (request: RouteRequest): Point[] => [request.from, ...(request.via ?? []), request.to];
+
 export interface RoutingProvider {
   readonly name: string;
   route(request: RouteRequest, signal: AbortSignal): Promise<Route>;
+  /**
+   * Travel times in seconds from each source to each destination (indexes into `points`).
+   * `null` where no route exists.
+   */
+  matrix(
+    points: Point[],
+    sources: number[],
+    destinations: number[],
+    mode: TravelMode,
+    signal: AbortSignal,
+  ): Promise<(number | null)[][]>;
 }
