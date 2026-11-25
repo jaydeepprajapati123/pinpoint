@@ -86,6 +86,15 @@ export function LiveRoom({
     return { ...live.locations, [currentUserId]: mine };
   }, [live.locations, fix, currentUserId]);
 
+  // A live position from someone the member list says isn't sharing means we missed their
+  // "sharing on" change (e.g. during a reconnect). Reload the members once to catch up.
+  const missedSharingChange = members.some(
+    (m) => !m.is_sharing && m.user_id !== currentUserId && live.locations[m.user_id] !== undefined,
+  );
+  useEffect(() => {
+    if (missedSharingChange) void refresh();
+  }, [missedSharingChange, refresh]);
+
   const people = useMemo<MapPerson[]>(
     () =>
       members.flatMap((m) => {
