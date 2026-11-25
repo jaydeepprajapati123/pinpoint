@@ -57,6 +57,8 @@ A web app where people join a **room** with an 8-character code, share their **l
 - Shared pin → every member can request directions from their own position. Private pin → only the creator sees the option.
 - Draw route polyline, show distance + ETA + turn list in a bottom sheet.
 - Calls go through `/api/route` (keys stay server-side, results cached briefly).
+- **As built:** `POST /api/directions` (signed-in users only, zod-validated, 20 requests/min per user, 10-min cache, 1,500 km limit). Provider from env: `ORS_API_KEY` → OpenRouteService; else `OSRM_URL` or the free FOSSGIS OSRM servers (no key; fair use, dev only). OSRM maneuvers are turned into readable instructions. Directions start from your live position if you're sharing, otherwise from a one-off location request (nothing is sent to the room). Car / Walk / Bike, distance, duration, arrival time, step list, refresh. The panel closes if the pin is deleted or made private.
+- Later: re-route automatically as you move; live ETA sharing (§6).
 
 ### 2.5 Suggested stops along the route
 - "Find a stop" button on an active route → category chips: **Food, Coffee, Hotel, Fuel, EV charging, Restaurant, Restroom, ATM, Pharmacy**.
@@ -180,7 +182,7 @@ tests/ (vitest + playwright)
 | 1.5 ✅ | **Save account** | "Save your account" upgrade on `/account` (email + password on the same user ID), `/auth/confirm`, `/sign-in`, forgot/reset password, Guest badge + owner nudges, sign-out for saved accounts. See §2.6. |
 | 2 ✅ | **Map & live location** | Map view, geolocation hook with throttling, Realtime broadcast + presence, share on/off toggle, last-known persistence, stale indicators. |
 | 3 ✅ | **Pins** | Add/edit/delete pins with messages, private vs shared, realtime sync. |
-| 4 | **Directions** | Routing provider + `/api/route`, route layer, ETA/turns sheet, shared vs private access. |
+| 4 ✅ | **Directions** | Routing provider + `/api/route`, route layer, ETA/turns sheet, shared vs private access. |
 | 5 | **Stop suggestions** | Places provider + `/api/stops`, scoring, category filters, add-stop re-routing. |
 | 6 | **Polish & ship** | Mobile-first layout, PWA manifest, error/empty states, rate limiting, Playwright multi-user tests, deploy to Vercel. |
 

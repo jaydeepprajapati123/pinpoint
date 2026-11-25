@@ -15,7 +15,7 @@ import {
 import { LocateFixed, Users } from "lucide-react";
 import { getVersion, setWorkerUrl } from "maplibre-gl";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FeatureCollection, Polygon } from "geojson";
+import type { Feature, FeatureCollection, LineString, Point, Polygon } from "geojson";
 import { Button } from "@/components/ui/button";
 import { circleRing } from "@/lib/geo/distance";
 import { formatAccuracy, formatAgo, freshness } from "@/lib/geo/freshness";
@@ -58,6 +58,9 @@ type Props = {
   onPickLocation: (at: { lat: number; lng: number }) => void;
   onEditPin: (pin: Pin) => void;
   onDeletePin: (pin: Pin) => void;
+  onDirections: (pin: Pin) => void;
+  /** Route to draw; the map re-frames whenever `nonce` changes. */
+  route: { coordinates: [number, number][]; nonce: number } | null;
 };
 
 const LONG_PRESS_MS = 550;
@@ -74,14 +77,54 @@ const CLOSE_ZOOM = 15;
 /** Accuracy circles bigger than this are more noise than help. */
 const MAX_ACCURACY_CIRCLE_M = 2_000;
 
-export default function RoomMap({ people, pins, now, focus, placing, onPickLocation, onEditPin, onDeletePin }: Props) {
+/**
+ * Next keeps a page you navigate away from alive (React <Activity>) and re-runs its effects when you
+ * come back. The map library then rebuilds its map in an effect that runs *after* the markers' effects,
+ * so markers attach to the old, removed map and vanish. Remounting the whole map on return avoids that.
+ */
+export default function RoomMap(props: Props) {
+  const [generation, setGeneration] = useState(0);
+  const hidden = useRef<"pending" | "hidden" | null>(null);
+
+  useEffect(() => {
+    if (hidden.current === "hidden") {
+      // Shown again after a real hide: start over with a fresh map.
+      setGeneration((g) => g + 1);
+    }
+    hidden.current = null;
+    return () => {
+      // Strict Mode (dev) also runs cleanup + setup, but back to back in the same task; only a cleanup
+      // that isn't followed by setup before the next task is a real hide.
+      hidden.current = "pending";
+      window.setTimeout(() => {
+        if (hidden.current === "pending") hidden.current = "hidden";
+      });
+    };
+  }, []);
+
+  return <RoomMapView key={generation} {...props} />;
+}
+
+function RoomMapView({
+  people,
+  pins,
+  now,
+  focus,
+  placing,
+  onPickLocation,
+  onEditPin,
+  onDeletePin,
+  onDirections,
+  route,
+}: Props) {
   const mapRef = useRef<MapRef>(null);
   const [loaded, setLoaded] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
   const fitted = useRef(false);
   const longPress = useRef<{ timer: number; x: number; y: number } | null>(null);
 
-  const selectedPerson = selection?.kind === "member" ? people.find((p) => p.userId === selection.id) : undefined;
+  const selectedPerson =
+    selection?.kind === "member" ? people.find((p) => p.userId === selection.id) : undefined;
   const selectedPin = selection?.kind === "pin" ? pins.find((p) => p.pin.id === selection.id) : undefined;
   const me = people.find((p) => p.isMe) ?? null;
 
@@ -97,6 +140,25 @@ export default function RoomMap({ people, pins, now, focus, placing, onPickLocat
         })),
     }),
     [people],
+  );
+
+  const routeLine = useMemo<Feature<LineString> | null>(
+    () =>
+      route
+        ? {
+            type: "Feature",
+            properties: {},
+            geometry: { type: "LineString", coordinates: route.coordinates },
+          }
+        : null,
+    [route],
+  );
+  const routeStart = useMemo<Feature<Point> | null>(
+    () =>
+      route
+        ? { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: route.coordinates[0] } }
+        : null,
+    [route],
   );
 
   const points = [...people.map((p) => p.location), ...pins.map((p) => p.pin)];
@@ -127,6 +189,24 @@ export default function RoomMap({ people, pins, now, focus, placing, onPickLocat
     fitted.current = true;
     showEveryone(false);
   });
+
+  // Frame each new route.
+  const routeNonce = route?.nonce;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!loaded || !map || !route) return;
+    const lngs = route.coordinates.map((c) => c[0]);
+    const lats = route.coordinates.map((c) => c[1]);
+    map.fitBounds(
+      [
+        [Math.min(...lngs), Math.min(...lats)],
+        [Math.max(...lngs), Math.max(...lats)],
+      ],
+      { padding: FIT_PADDING, maxZoom: 17 },
+    );
+    // Only when a new route arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, routeNonce]);
 
   // Fly to a member or pin picked from the list.
   useEffect(() => {
@@ -200,13 +280,48 @@ export default function RoomMap({ people, pins, now, focus, placing, onPickLocat
         <NavigationControl position="top-right" />
 
         <Source id="accuracy" type="geojson" data={accuracyCircles}>
-          <Layer id="accuracy-fill" type="fill" paint={{ "fill-color": ["get", "color"], "fill-opacity": 0.12 }} />
+          <Layer
+            id="accuracy-fill"
+            type="fill"
+            paint={{ "fill-color": ["get", "color"], "fill-opacity": 0.12 }}
+          />
           <Layer
             id="accuracy-line"
             type="line"
             paint={{ "line-color": ["get", "color"], "line-opacity": 0.4, "line-width": 1 }}
           />
         </Source>
+
+        {routeLine && routeStart && (
+          <>
+            <Source id="route" type="geojson" data={routeLine}>
+              <Layer
+                id="route-casing"
+                type="line"
+                layout={{ "line-cap": "round", "line-join": "round" }}
+                paint={{ "line-color": "#ffffff", "line-width": 9 }}
+              />
+              <Layer
+                id="route-line"
+                type="line"
+                layout={{ "line-cap": "round", "line-join": "round" }}
+                paint={{ "line-color": "#2563eb", "line-width": 5 }}
+              />
+            </Source>
+            <Source id="route-start" type="geojson" data={routeStart}>
+              <Layer
+                id="route-start-dot"
+                type="circle"
+                paint={{
+                  "circle-radius": 6,
+                  "circle-color": "#2563eb",
+                  "circle-stroke-color": "#ffffff",
+                  "circle-stroke-width": 3,
+                }}
+              />
+            </Source>
+          </>
+        )}
 
         {pins.map(({ pin }) => (
           <Marker
@@ -237,7 +352,11 @@ export default function RoomMap({ people, pins, now, focus, placing, onPickLocat
               setSelection({ kind: "member", id: person.userId });
             }}
           >
-            <button type="button" className="cursor-pointer" aria-label={`${person.name}${person.isMe ? " (you)" : ""}`}>
+            <button
+              type="button"
+              className="cursor-pointer"
+              aria-label={`${person.name}${person.isMe ? " (you)" : ""}`}
+            >
               <MemberMarker
                 name={person.name}
                 color={person.color}
@@ -282,6 +401,10 @@ export default function RoomMap({ people, pins, now, focus, placing, onPickLocat
               now={now}
               onEdit={() => onEditPin(selectedPin.pin)}
               onDelete={() => onDeletePin(selectedPin.pin)}
+              onDirections={() => {
+                onDirections(selectedPin.pin);
+                setSelection(null);
+              }}
             />
           </Popup>
         )}

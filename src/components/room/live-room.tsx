@@ -1,15 +1,17 @@
 "use client";
 
 import { CloudOff, MapPinPlus, MapPinned, X } from "lucide-react";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { GuestOwnerBanner } from "@/components/account/guest-nudges";
 import { useAuth } from "@/components/auth/auth-provider";
+import { DirectionsPanel } from "@/components/directions/directions-panel";
 import { RoomMap, type MapFocus, type MapPerson, type MapPin } from "@/components/map/room-map-loader";
 import { roomPath } from "@/lib/room-code";
 import { PinDialog, type PinDialogTarget } from "@/components/pins/pin-dialog";
 import { PinList } from "@/components/pins/pin-list";
 import { Button } from "@/components/ui/button";
+import { useDirections } from "@/hooks/use-directions";
 import { useLocationSharing } from "@/hooks/use-location-sharing";
 import { useNow } from "@/hooks/use-now";
 import { useRoomChannel } from "@/hooks/use-room-channel";
@@ -113,6 +115,20 @@ export function LiveRoom({
     [live.pins, authorName, currentUserId, isOwner],
   );
 
+  // Route from your live position when you're sharing; otherwise the hook asks for it once.
+  const myPosition = sharing ? (locations[currentUserId] ?? null) : null;
+  const directions = useDirections(myPosition);
+  const directionsPinId = directions.state.status === "idle" ? null : directions.state.target.pinId;
+  const closeDirections = directions.close;
+
+  // The pin you're heading to was deleted, or made private by someone else.
+  useEffect(() => {
+    if (directionsPinId && !live.pins.some((p) => p.id === directionsPinId)) {
+      closeDirections();
+      toast("The pin you were getting directions to was removed.");
+    }
+  }, [directionsPinId, live.pins, closeDirections]);
+
   const pickLocation = (at: { lat: number; lng: number }) => {
     setPlacing(false);
     setPinDialog({ mode: "create", at });
@@ -132,13 +148,26 @@ export function LiveRoom({
             onPickLocation={pickLocation}
             onEditPin={(pin) => setPinDialog({ mode: "edit", pin })}
             onDeletePin={setDeleting}
+            onDirections={(pin) =>
+              directions.start({ pinId: pin.id, title: pin.title, lat: pin.lat, lng: pin.lng })
+            }
+            route={
+              directions.state.status === "ready"
+                ? { coordinates: directions.state.route.coordinates, nonce: directions.state.nonce }
+                : null
+            }
           />
 
           <div className="absolute bottom-8 left-2.5">
             {placing ? (
               <div className="flex items-center gap-2 rounded-lg border bg-background/95 py-1.5 pr-1.5 pl-3 text-sm shadow-md backdrop-blur">
                 Tap the map where the pin goes
-                <Button size="icon-sm" variant="ghost" onClick={() => setPlacing(false)} aria-label="Cancel adding a pin">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={() => setPlacing(false)}
+                  aria-label="Cancel adding a pin"
+                >
                   <X />
                 </Button>
               </div>
@@ -171,6 +200,16 @@ export function LiveRoom({
 
         <aside className="flex max-h-[45dvh] flex-col gap-3 overflow-y-auto border-t p-3 md:max-h-none md:w-80 md:border-t-0 md:border-l">
           {isOwner && isGuest && <GuestOwnerBanner roomPath={roomPath(room.code)} />}
+          {directions.state.status !== "idle" && (
+            <DirectionsPanel
+              state={directions.state}
+              mode={directions.mode}
+              now={now}
+              onModeChange={directions.setMode}
+              onRefresh={directions.refresh}
+              onClose={directions.close}
+            />
+          )}
           <ShareToggle
             roomId={room.id}
             userId={currentUserId}
