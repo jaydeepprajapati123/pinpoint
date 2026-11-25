@@ -1,0 +1,135 @@
+"use client";
+
+import { Crown, UserMinus } from "lucide-react";
+import { useState } from "react";
+import { MemberAvatar } from "@/components/member-avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { formatAgo, freshness } from "@/lib/geo/freshness";
+import type { MemberLocation } from "@/lib/locations";
+import { removeMember, type MemberWithProfile } from "@/lib/rooms";
+import { cn } from "@/lib/utils";
+import { ConfirmDialog } from "./confirm-dialog";
+
+export function MemberList({
+  roomId,
+  members,
+  currentUserId,
+  isOwner,
+  locations,
+  online,
+  now,
+  onFocus,
+}: {
+  roomId: string;
+  members: MemberWithProfile[];
+  currentUserId: string;
+  isOwner: boolean;
+  locations: Record<string, MemberLocation>;
+  online: ReadonlySet<string>;
+  now: number;
+  /** Show this member on the map. */
+  onFocus: (userId: string) => void;
+}) {
+  const [removing, setRemoving] = useState<MemberWithProfile | null>(null);
+
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby="members-heading">
+      <h2 id="members-heading" className="px-1 text-sm font-medium text-muted-foreground">
+        Members · {members.length}
+      </h2>
+      <ul className="flex flex-col">
+        {members.map((member) => {
+          const name = member.profile?.display_name ?? "Unknown";
+          const isMe = member.user_id === currentUserId;
+          const location = member.is_sharing ? locations[member.user_id] : undefined;
+          const isOnline = isMe || online.has(member.user_id);
+          const status = sharingStatus(member.is_sharing, location, now);
+
+          const identity = (
+            <>
+              <span className="relative">
+                <MemberAvatar name={name} color={member.profile?.avatar_color ?? "#64748b"} />
+                <span
+                  className={cn(
+                    "absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-background",
+                    isOnline ? "bg-emerald-500" : "bg-muted-foreground/40",
+                  )}
+                  aria-label={isOnline ? "Online" : "Offline"}
+                  role="img"
+                />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5 truncate text-sm font-medium">
+                  {name}
+                  {isMe && <span className="font-normal text-muted-foreground">(you)</span>}
+                  {member.role === "owner" && <Crown className="size-3.5 text-amber-500" aria-label="Room owner" />}
+                </span>
+                <span className="block text-xs text-muted-foreground">{status.text}</span>
+              </span>
+              {status.live && <Badge variant="secondary">Live</Badge>}
+            </>
+          );
+
+          return (
+            <li key={member.user_id} className="flex items-center gap-1">
+              {location ? (
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-1 py-2 text-left hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                  onClick={() => onFocus(member.user_id)}
+                  title={`Show ${isMe ? "yourself" : name} on the map`}
+                >
+                  {identity}
+                </button>
+              ) : (
+                <div className="flex min-w-0 flex-1 items-center gap-3 px-1 py-2">{identity}</div>
+              )}
+              {isOwner && !isMe && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => setRemoving(member)}
+                  aria-label={`Remove ${name}`}
+                  title={`Remove ${name}`}
+                >
+                  <UserMinus />
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(open) => !open && setRemoving(null)}
+        title={`Remove ${removing?.profile?.display_name ?? "member"}?`}
+        description="They'll lose access right away. They can rejoin if they still have the code, so regenerate it if you need to keep them out."
+        confirmLabel="Remove"
+        destructive
+        onConfirm={async () => {
+          if (removing) await removeMember(roomId, removing.user_id);
+        }}
+      />
+    </section>
+  );
+}
+
+function sharingStatus(
+  isSharing: boolean,
+  location: MemberLocation | undefined,
+  now: number,
+): { text: string; live: boolean } {
+  if (!isSharing) return { text: "Not sharing location", live: false };
+  if (!location) return { text: "Sharing · finding location…", live: false };
+  const ago = formatAgo(location.updatedAt, now);
+  switch (freshness(location.updatedAt, now)) {
+    case "live":
+      return { text: `Updated ${ago}`, live: true };
+    case "recent":
+      return { text: `Updated ${ago}`, live: false };
+    case "stale":
+      return { text: `Last seen ${ago}`, live: false };
+  }
+}

@@ -1,0 +1,62 @@
+const MESSAGES: Record<string, string> = {
+  not_authenticated: "Your session expired. Refresh the page and try again.",
+  profile_required: "Set your name first.",
+  too_many_rooms: "You've created a lot of rooms in the last hour. Try again later.",
+  not_room_owner: "Only the room owner can do that.",
+  not_sharing: "Location sharing is off for this room.",
+  too_many_pins: "You've reached the pin limit for this room. Delete some pins first.",
+};
+
+/** Turns Supabase/Postgres errors into something a person can act on. */
+export function friendlyError(error: unknown): string {
+  const message =
+    typeof error === "object" && error && "message" in error ? String(error.message) : String(error);
+
+  for (const [key, text] of Object.entries(MESSAGES)) {
+    if (message.includes(key)) return text;
+  }
+  if (/member_locations|update_my_location/.test(message) && /could not find|does not exist/i.test(message)) {
+    return "Live location isn't set up in the database yet. Run supabase/migrations/20261125010000_live_location.sql in the Supabase SQL Editor.";
+  }
+  if (/public\.pins\b|'pins'/.test(message) && /could not find|does not exist/i.test(message)) {
+    return "Pins aren't set up in the database yet. Run supabase/migrations/20261125020000_pins.sql in the Supabase SQL Editor.";
+  }
+  const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
+  if (code === "email_exists" || /already been registered|already registered/i.test(message)) {
+    return "That email already has an account. Sign in instead.";
+  }
+  if (code === "invalid_credentials" || /invalid login credentials/i.test(message)) {
+    return "Email or password is incorrect.";
+  }
+  if (code === "email_not_confirmed" || /email not confirmed/i.test(message)) {
+    return "Confirm your email first: open the link we sent you.";
+  }
+  if (code.startsWith("over_email_send_rate_limit") || /email rate limit/i.test(message)) {
+    return "Too many emails sent. Wait a few minutes and try again.";
+  }
+  if (code === "over_request_rate_limit") {
+    return "Too many attempts. Wait a few minutes and try again.";
+  }
+  if (code === "same_password") {
+    return "That's your current password. Choose a different one.";
+  }
+  if (code === "weak_password" || /password should/i.test(message)) {
+    return message || "Choose a stronger password.";
+  }
+  if (code === "email_address_invalid" || /email address .* is invalid/i.test(message)) {
+    return "That email address doesn't look right.";
+  }
+  if (code === "session_not_found" || /auth session missing/i.test(message)) {
+    return "Your session has ended. Request a new link and try again.";
+  }
+  if (/email signups are disabled|email logins are disabled|provider is not enabled/i.test(message)) {
+    return "Email sign-in is turned off in Supabase. Enable the Email provider under Authentication → Sign In / Providers.";
+  }
+  if (/anonymous sign-ins are disabled/i.test(message)) {
+    return "Anonymous sign-in is turned off in Supabase. Enable it under Authentication → Sign In / Providers.";
+  }
+  if (/failed to fetch|network/i.test(message)) {
+    return "Can't reach the server. Check your connection.";
+  }
+  return message || "Something went wrong.";
+}

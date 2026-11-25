@@ -1,0 +1,478 @@
+import { PGlite } from "@electric-sql/pglite";
+import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { join as joinPath } from "node:path";
+import assert from "node:assert/strict";
+
+// Runs every migration against in-memory Postgres (PGlite) with a minimal Supabase stub,
+// then exercises the RPCs and RLS policies as different users.
+const migrationsDir = fileURLToPath(new URL("../migrations/", import.meta.url));
+const migration = readdirSync(migrationsDir)
+  .filter((f) => f.endsWith(".sql"))
+  .sort()
+  .map((f) => readFileSync(joinPath(migrationsDir, f), "utf8"))
+  .join("\n");
+const db = new PGlite({ extensions: { pgcrypto } });
+
+// --- Minimal Supabase environment stub ---
+await db.exec(`
+  create role anon nologin;
+  create role authenticated nologin;
+  create role service_role nologin bypassrls;
+  create schema auth;
+  create table auth.users (
+    id uuid primary key,
+    is_anonymous boolean not null default false,
+    created_at timestamptz not null default now(),
+    last_sign_in_at timestamptz default now()
+  );
+  create table auth.sessions (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users (id) on delete cascade,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  );
+  create function auth.uid() returns uuid language sql stable as
+    $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+  grant usage on schema auth to anon, authenticated;
+  grant execute on function auth.uid() to anon, authenticated;
+  create schema extensions;
+  grant usage on schema extensions to anon, authenticated;
+  grant usage on schema public to anon, authenticated;
+  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+  create publication supabase_realtime;
+
+  -- Realtime: realtime.send() writes to realtime.messages, and channel joins are authorized by
+  -- RLS on that table with realtime.topic() set to the channel's topic.
+  create schema realtime;
+  grant usage on schema realtime to anon, authenticated;
+  create table realtime.messages (
+    id bigint generated always as identity primary key,
+    topic text not null, extension text not null, event text, payload jsonb, private boolean
+  );
+  alter table realtime.messages enable row level security;
+  grant select, insert on realtime.messages to authenticated;
+  create function realtime.topic() returns text language sql stable as
+    $$ select nullif(current_setting('realtime.topic', true), '') $$;
+  grant execute on function realtime.topic() to authenticated;
+  create function realtime.send(jsonb, text, text, boolean default true) returns void language sql as
+    $$ insert into realtime.messages (topic, extension, event, payload, private) values ($3, 'broadcast', $2, $1, $4) $$;
+`);
+await db.exec(migration);
+
+const A = "00000000-0000-0000-0000-00000000000a";
+const B = "00000000-0000-0000-0000-00000000000b";
+const C = "00000000-0000-0000-0000-00000000000c";
+await db.exec(`insert into auth.users values ('${A}'), ('${B}'), ('${C}')`);
+
+/** Runs as a user inside a Realtime channel authorization check for `topic`. */
+async function onTopic(uid, topic, sql, params = []) {
+  await db.exec(`select set_config('realtime.topic', '${topic}', false)`);
+  try {
+    return await as(uid, sql, params);
+  } finally {
+    await db.exec(`select set_config('realtime.topic', '', false)`);
+  }
+}
+async function as(uid, sql, params = []) {
+  await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub', '${uid}', false);`);
+  try {
+    return await db.query(sql, params);
+  } finally {
+    await db.exec(`reset role;`);
+  }
+}
+async function rejects(promise, pattern, label) {
+  try {
+    await promise;
+  } catch (e) {
+    assert.match(e.message, pattern, label);
+    return console.log("ok  -", label);
+  }
+  throw new Error(`expected rejection: ${label}`);
+}
+const ok = (label) => console.log("ok  -", label);
+
+await rejects(as(A, `select * from create_room('x')`), /profile_required/, "create_room needs a profile");
+
+const pa = await as(A, `select * from set_profile('  Alice ')`);
+assert.equal(pa.rows[0].display_name, "Alice");
+assert.match(pa.rows[0].avatar_color, /^#[0-9a-f]{6}$/);
+ok("set_profile trims name and assigns color");
+await as(A, `select * from set_profile('Alice B')`);
+assert.equal((await as(A, `select display_name from profiles where id = $1`, [A])).rows[0].display_name, "Alice B");
+ok("set_profile renames");
+
+await as(B, `select set_profile('Bob')`);
+await as(C, `select set_profile('Carol')`);
+
+const room = (await as(A, `select * from create_room('Goa trip')`)).rows[0];
+assert.match(room.code, /^[A-HJKMNP-Z2-9]{8}$/);
+ok(`create_room -> code ${room.code}`);
+const aMembers = await as(A, `select role from room_members where room_id = $1`, [room.id]);
+assert.deepEqual(aMembers.rows, [{ role: "owner" }]);
+ok("creator is owner member");
+
+assert.equal((await as(B, `select * from rooms`)).rows.length, 0);
+assert.equal((await as(B, `select * from profiles`)).rows.length, 1);
+ok("non-member sees no rooms and only own profile");
+await rejects(as(B, `select * from join_attempts`), /permission denied/, "join_attempts hidden");
+
+const dashed = room.code.toLowerCase().slice(0, 4) + "-" + room.code.toLowerCase().slice(4);
+const join = (await as(B, `select join_room($1) as r`, [dashed])).rows[0].r;
+assert.equal(join.status, "ok");
+assert.equal(join.room_id, room.id);
+ok("join_room accepts lowercase + dash");
+const again = (await as(B, `select join_room($1) as r`, [room.code])).rows[0].r;
+assert.equal(again.status, "ok");
+ok("join_room is idempotent");
+assert.equal((await as(B, `select * from rooms`)).rows.length, 1);
+assert.equal((await as(B, `select * from room_members`)).rows.length, 2);
+assert.equal((await as(B, `select * from profiles`)).rows.length, 2);
+ok("member sees room, members, roommate profiles");
+
+const embed = await as(
+  B,
+  `select m.user_id, p.display_name from room_members m join profiles p on p.id = m.user_id where m.room_id = $1`,
+  [room.id],
+);
+assert.equal(embed.rows.length, 2);
+
+await rejects(
+  as(B, `update room_members set role = 'owner' where user_id = $1`, [B]),
+  /permission denied/,
+  "member cannot promote self",
+);
+await as(B, `update room_members set is_sharing = true where room_id = $1 and user_id = $2`, [room.id, B]);
+assert.equal((await as(A, `select is_sharing from room_members where user_id = $1`, [B])).rows[0].is_sharing, true);
+ok("member can toggle own is_sharing");
+await as(B, `update room_members set is_sharing = true where room_id = $1 and user_id = $2`, [room.id, A]);
+assert.equal((await as(A, `select is_sharing from room_members where user_id = $1`, [A])).rows[0].is_sharing, false);
+ok("member cannot toggle someone else's is_sharing");
+
+await as(B, `delete from room_members where user_id = $1`, [A]);
+await as(B, `delete from rooms where id = $1`, [room.id]);
+assert.equal((await as(A, `select * from room_members where room_id = $1`, [room.id])).rows.length, 2);
+assert.equal((await as(A, `select * from rooms`)).rows.length, 1);
+ok("member cannot remove others or delete room");
+
+await rejects(as(B, `select regenerate_room_code($1)`, [room.id]), /not_room_owner/, "only owner regenerates");
+const newCode = (await as(A, `select regenerate_room_code($1) as c`, [room.id])).rows[0].c;
+assert.notEqual(newCode, room.code);
+assert.equal((await as(C, `select join_room($1) as r`, [room.code])).rows[0].r.status, "not_found");
+assert.equal((await as(C, `select join_room($1) as r`, [newCode])).rows[0].r.status, "ok");
+ok("regenerated code: old fails, new works");
+
+await as(A, `delete from room_members where room_id = $1 and user_id = $2`, [room.id, C]);
+assert.equal((await as(C, `select * from rooms`)).rows.length, 0);
+ok("owner removes member; removed member loses access");
+
+for (let i = 0; i < 9; i++) {
+  assert.equal((await as(C, `select join_room('ZZZZZZZZ') as r`)).rows[0].r.status, "not_found");
+}
+assert.equal((await as(C, `select join_room($1) as r`, [newCode])).rows[0].r.status, "rate_limited");
+ok("10 failed joins in 10 min -> rate_limited (even for a valid code)");
+
+await rejects(as(A, `select delete_stale_rooms()`), /permission denied/, "delete_stale_rooms not callable by users");
+await rejects(as(A, `select generate_room_code()`), /permission denied/, "generate_room_code not callable by users");
+await rejects(as(A, `select require_profile()`), /permission denied/, "require_profile not callable by users");
+await rejects(
+  as(A, `insert into rooms (code, name, owner_id) values ('ABCDEFGH', 'x', $1)`, [A]),
+  /permission denied/,
+  "no direct room inserts",
+);
+
+await as(A, `select leave_room($1)`, [room.id]);
+const after = (await as(B, `select owner_id from rooms where id = $1`, [room.id])).rows[0];
+assert.equal(after.owner_id, B);
+assert.equal((await as(B, `select role from room_members where user_id = $1`, [B])).rows[0].role, "owner");
+assert.equal((await as(A, `select * from rooms`)).rows.length, 0);
+ok("owner leaving hands ownership to earliest member");
+await as(B, `select leave_room($1)`, [room.id]);
+assert.equal((await db.query(`select count(*)::int n from rooms`)).rows[0].n, 0);
+ok("last member leaving deletes the room");
+
+const r2 = (await as(A, `select * from create_room('Old')`)).rows[0];
+await db.query(`update rooms set last_active_at = now() - interval '8 days' where id = $1`, [r2.id]);
+await db.exec(`delete from join_attempts`);
+assert.equal((await as(B, `select join_room($1) as r`, [r2.code])).rows[0].r.status, "not_found");
+assert.equal((await db.query(`select delete_stale_rooms() as n`)).rows[0].n, 1);
+ok("inactive rooms expire and get cleaned up");
+
+const codes = (await db.query(`select generate_room_code() c from generate_series(1, 3000)`)).rows.map((r) => r.c);
+assert.ok(codes.every((c) => /^[A-HJKMNP-Z2-9]{8}$/.test(c)));
+assert.equal(new Set(codes).size, codes.length);
+const seen = new Set(codes.join(""));
+assert.equal(seen.size, 31);
+ok("3000 generated codes: valid, unique, all 31 symbols used");
+
+// ---------------------------------------------------------------------------
+// Phase 2: live location
+// ---------------------------------------------------------------------------
+
+const trip = (await as(A, `select * from create_room('Trip')`)).rows[0];
+await as(B, `select join_room($1)`, [trip.code]);
+const topic = `room:${trip.id}`;
+const locate = (uid, lat = 15.5, lng = 73.8) =>
+  as(uid, `select update_my_location($1, $2, $3, 12, 90, 1.5) as stored`, [trip.id, lat, lng]);
+const setSharing = (uid, on) =>
+  as(uid, `update room_members set is_sharing = $3 where room_id = $1 and user_id = $2`, [trip.id, uid, on]);
+const broadcasts = async (event) =>
+  (
+    await db.query(`select payload from realtime.messages where topic = $1 and event = $2 order by id`, [
+      topic,
+      event,
+    ])
+  ).rows.map((r) => r.payload);
+const locationCount = async (uid) =>
+  (await db.query(`select count(*)::int n from member_locations where user_id = $1`, [uid])).rows[0].n;
+
+await rejects(locate(A), /not_sharing/, "update_my_location needs sharing turned on");
+await rejects(locate(C), /not_sharing/, "non-member can't post a location");
+
+await setSharing(A, true);
+assert.equal((await locate(A)).rows[0].stored, true);
+const seenByB = (await as(B, `select * from member_locations where room_id = $1`, [trip.id])).rows;
+assert.equal(seenByB.length, 1);
+assert.equal(seenByB[0].user_id, A);
+assert.equal(seenByB[0].lat, 15.5);
+assert.equal((await as(C, `select * from member_locations`)).rows.length, 0);
+ok("sharing member stores location; roommates read it, outsiders don't");
+
+const sent = await broadcasts("location");
+assert.equal(sent.length, 1);
+assert.equal(sent[0].user_id, A);
+assert.equal(sent[0].lat, 15.5);
+assert.equal("room_id" in sent[0], false);
+ok("location change is broadcast to room:<id> with server-set user_id");
+
+assert.equal((await locate(A, 16, 74)).rows[0].stored, false);
+assert.equal((await db.query(`select lat from member_locations where user_id = $1`, [A])).rows[0].lat, 15.5);
+await db.query(`update member_locations set updated_at = now() - interval '5 seconds'`);
+assert.equal((await locate(A, 16, 74)).rows[0].stored, true);
+assert.equal((await db.query(`select lat from member_locations where user_id = $1`, [A])).rows[0].lat, 16);
+ok("updates within 1 s are dropped, later ones stored");
+
+await db.query(`update member_locations set updated_at = now() - interval '5 seconds'`);
+await rejects(locate(A, 100, 0), /member_locations_lat_check/, "latitude out of range rejected");
+await rejects(
+  as(A, `insert into member_locations (room_id, user_id, lat, lng) values ($1, $2, 1, 1)`, [trip.id, A]),
+  /permission denied/,
+  "no direct location inserts",
+);
+await rejects(as(A, `update member_locations set lat = 1`), /permission denied/, "no direct location updates");
+
+await db.query(`update rooms set last_active_at = now() - interval '1 hour' where id = $1`, [trip.id]);
+await db.query(`update member_locations set updated_at = now() - interval '5 seconds'`);
+await locate(A);
+const bumped = (
+  await db.query(`select last_active_at > now() - interval '1 minute' as fresh from rooms where id = $1`, [trip.id])
+).rows[0];
+assert.equal(bumped.fresh, true);
+ok("sharing keeps the room active");
+
+// Realtime channel authorization
+const readTopic = (uid, t) => onTopic(uid, t, `select * from realtime.messages where topic = $1`, [topic]);
+assert.ok((await readTopic(B, topic)).rows.length > 0);
+assert.equal((await readTopic(C, topic)).rows.length, 0);
+assert.equal((await readTopic(B, "room:not-a-uuid")).rows.length, 0);
+ok("only members can receive on room:<id>; malformed topics match nothing");
+
+await onTopic(B, topic, `insert into realtime.messages (topic, extension) values ($1, 'presence')`, [topic]);
+ok("members can track presence");
+await rejects(
+  onTopic(B, topic, `insert into realtime.messages (topic, extension, event) values ($1, 'broadcast', 'location')`, [
+    topic,
+  ]),
+  /row-level security/,
+  "members can't send broadcasts (no spoofed positions)",
+);
+await rejects(
+  onTopic(C, topic, `insert into realtime.messages (topic, extension) values ($1, 'presence')`, [topic]),
+  /row-level security/,
+  "outsiders can't join presence",
+);
+
+await setSharing(A, false);
+assert.equal(await locationCount(A), 0);
+assert.deepEqual((await broadcasts("location_removed")).at(-1), { user_id: A });
+ok("turning sharing off deletes the position and broadcasts location_removed");
+
+await setSharing(B, true);
+await locate(B);
+assert.equal(await locationCount(B), 1);
+await as(A, `delete from room_members where room_id = $1 and user_id = $2`, [trip.id, B]);
+assert.equal(await locationCount(B), 0);
+assert.deepEqual((await broadcasts("location_removed")).at(-1), { user_id: B });
+assert.equal((await readTopic(B, topic)).rows.length, 0);
+ok("removed member's position is deleted and they lose channel access");
+
+await rejects(as(A, `select broadcast_member_location()`), /permission denied/, "trigger functions not callable");
+
+// ---------------------------------------------------------------------------
+// Phase 3: pins
+// ---------------------------------------------------------------------------
+
+await as(B, `select join_room($1)`, [trip.code]);
+const addPin = (uid, title, visibility, extra = {}) =>
+  as(
+    uid,
+    `insert into pins (room_id, lat, lng, title, message, icon, color, visibility)
+     values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
+    [trip.id, extra.lat ?? 15.5, extra.lng ?? 73.8, title, extra.message ?? "", extra.icon ?? "pin", extra.color ?? "#ef4444", visibility],
+  );
+const visiblePins = async (uid) => (await as(uid, `select title from pins where room_id = $1 order by title`, [trip.id])).rows.map((r) => r.title);
+
+const secret = (await addPin(A, "  Secret spot ", "private", { message: " just for me " })).rows[0];
+assert.equal(secret.owner_id, A);
+assert.equal(secret.title, "Secret spot");
+assert.equal(secret.message, "just for me");
+ok("member adds a private pin; owner comes from the session, text is trimmed");
+assert.deepEqual(await visiblePins(A), ["Secret spot"]);
+assert.deepEqual(await visiblePins(B), []);
+assert.equal((await broadcasts("pin_upserted")).length, 0);
+ok("private pin: only its creator sees it, nothing broadcast");
+
+const meet = (await addPin(A, "Meet here", "room", { message: "Lunch at 1", icon: "food" })).rows[0];
+assert.deepEqual(await visiblePins(B), ["Meet here"]);
+assert.deepEqual(await visiblePins(C), []);
+const upserted = (await broadcasts("pin_upserted")).at(-1);
+assert.equal(upserted.id, meet.id);
+assert.equal(upserted.message, "Lunch at 1");
+assert.equal("room_id" in upserted, false);
+ok("shared pin: roommates see it, outsiders don't, change is broadcast");
+
+await rejects(
+  as(B, `insert into pins (room_id, owner_id, lat, lng, title) values ($1, $2, 1, 1, 'x')`, [trip.id, A]),
+  /permission denied/,
+  "can't create a pin as someone else",
+);
+await rejects(addPin(C, "Intruder", "room"), /row-level security/, "non-member can't add pins");
+await rejects(addPin(B, "   ", "room"), /pins_title_check/, "blank title rejected");
+await rejects(addPin(B, "Long", "room", { message: "x".repeat(501) }), /pins_message_check/, "message over 500 chars rejected");
+await rejects(addPin(B, "Icon", "room", { icon: "skull" }), /pins_icon_check/, "unknown icon rejected");
+
+await as(B, `update pins set title = 'Hijacked' where id = $1`, [meet.id]);
+await as(B, `delete from pins where id = $1`, [meet.id]);
+assert.deepEqual(await visiblePins(A), ["Meet here", "Secret spot"]);
+ok("members can't edit or delete someone else's pin");
+await rejects(as(A, `update pins set owner_id = $2 where id = $1`, [meet.id, B]), /permission denied/, "owner can't be changed");
+await rejects(as(A, `update pins set room_id = gen_random_uuid() where id = $1`, [meet.id]), /permission denied/, "room can't be changed");
+
+const before = (await db.query(`select updated_at from pins where id = $1`, [meet.id])).rows[0].updated_at;
+await as(A, `update pins set message = 'Lunch at 2' where id = $1`, [meet.id]);
+const edited = (await db.query(`select message, updated_at from pins where id = $1`, [meet.id])).rows[0];
+assert.equal(edited.message, "Lunch at 2");
+assert.ok(edited.updated_at >= before);
+assert.equal((await broadcasts("pin_upserted")).at(-1).message, "Lunch at 2");
+ok("creator edits a shared pin; edit is broadcast");
+
+await as(A, `update pins set visibility = 'private' where id = $1`, [meet.id]);
+assert.deepEqual(await visiblePins(B), []);
+assert.deepEqual((await broadcasts("pin_removed")).at(-1), { id: meet.id });
+ok("making a pin private hides it and broadcasts pin_removed");
+await as(A, `update pins set visibility = 'room' where id = $1`, [meet.id]);
+assert.deepEqual(await visiblePins(B), ["Meet here"]);
+
+const bobsShared = (await addPin(B, "Bob's view", "room")).rows[0];
+const bobsPrivate = (await addPin(B, "Bob's secret", "private")).rows[0];
+await as(A, `delete from pins where id = any($1)`, [[bobsShared.id, bobsPrivate.id]]);
+assert.deepEqual(await visiblePins(B), ["Bob's secret", "Meet here"]);
+assert.deepEqual((await broadcasts("pin_removed")).at(-1), { id: bobsShared.id });
+ok("room owner can remove shared pins, not private ones");
+
+await as(B, `select leave_room($1)`, [trip.id]);
+assert.equal((await db.query(`select count(*)::int n from pins where owner_id = $1`, [B])).rows[0].n, 0);
+ok("leaving a room deletes your pins there");
+
+await db.query(`update rooms set last_active_at = now() - interval '1 hour' where id = $1`, [trip.id]);
+await addPin(A, "Another", "room");
+assert.equal(
+  (await db.query(`select last_active_at > now() - interval '1 minute' as fresh from rooms where id = $1`, [trip.id])).rows[0].fresh,
+  true,
+);
+ok("adding a pin keeps the room active");
+
+await db.query(`create or replace function public.max_pins_per_member() returns int language sql immutable as $$ select 3 $$`);
+await rejects(addPin(A, "Fourth", "room"), /too_many_pins/, "per-member pin limit enforced");
+
+await rejects(as(A, `select broadcast_pin()`), /permission denied/, "pin trigger functions not callable");
+
+// --- Guest cleanup (Phase 1.5) ---
+const OLD_OWNER = "00000000-0000-0000-0000-0000000000a1"; // inactive guest who owns a shared room
+const OLD_ALONE = "00000000-0000-0000-0000-0000000000a2"; // inactive guest alone in their room
+const FRESH = "00000000-0000-0000-0000-0000000000a3"; // guest who signed in recently
+const OLD_ACTIVE = "00000000-0000-0000-0000-0000000000a4"; // old sign-in, but session refreshed recently
+await db.exec(`
+  insert into auth.users (id, is_anonymous, last_sign_in_at) values
+    ('${OLD_OWNER}', true, now() - interval '40 days'),
+    ('${OLD_ALONE}', true, now() - interval '40 days'),
+    ('${FRESH}', true, now() - interval '2 days'),
+    ('${OLD_ACTIVE}', true, now() - interval '40 days');
+  insert into auth.sessions (user_id, updated_at) values
+    ('${OLD_OWNER}', now() - interval '35 days'),
+    ('${OLD_ACTIVE}', now() - interval '1 day');
+  update auth.users set last_sign_in_at = now() - interval '90 days' where id = '${A}';
+`);
+for (const [id, name] of [[OLD_OWNER, "Old owner"], [OLD_ALONE, "Old alone"], [FRESH, "Fresh"], [OLD_ACTIVE, "Old active"]]) {
+  await as(id, `select set_profile($1)`, [name]);
+}
+const shared = (await as(OLD_OWNER, `select * from create_room('Shared by guest')`)).rows[0];
+await db.exec(`delete from join_attempts`);
+assert.equal((await as(B, `select join_room($1) as r`, [shared.code])).rows[0].r.status, "ok");
+const lonely = (await as(OLD_ALONE, `select * from create_room('Lonely')`)).rows[0];
+const freshRoom = (await as(FRESH, `select * from create_room('Fresh')`)).rows[0];
+
+await rejects(as(A, `select delete_inactive_guests()`), /permission denied/, "delete_inactive_guests not callable by users");
+await rejects(as(A, `select _leave_room($1, $2)`, [shared.id, OLD_OWNER]), /permission denied/, "_leave_room not callable by users");
+
+assert.equal((await db.query(`select delete_inactive_guests() as n`)).rows[0].n, 2);
+const remaining = (await db.query(`select id from auth.users order by id`)).rows.map((r) => r.id);
+assert.ok(!remaining.includes(OLD_OWNER) && !remaining.includes(OLD_ALONE));
+assert.ok(remaining.includes(FRESH) && remaining.includes(OLD_ACTIVE) && remaining.includes(A));
+ok("only inactive guests are deleted (recent sign-in, recent session and saved accounts kept)");
+
+assert.equal((await db.query(`select owner_id from rooms where id = $1`, [shared.id])).rows[0].owner_id, B);
+assert.equal((await as(B, `select role from room_members where room_id = $1 and user_id = $2`, [shared.id, B])).rows[0].role, "owner");
+ok("deleted guest's shared room passes to the remaining member");
+assert.equal((await db.query(`select count(*)::int n from rooms where id = $1`, [lonely.id])).rows[0].n, 0);
+assert.equal((await db.query(`select count(*)::int n from rooms where id = $1`, [freshRoom.id])).rows[0].n, 1);
+ok("deleted guest's solo room is removed; active guests' rooms untouched");
+
+// ---------------------------------------------------------------------------
+// Phase 6: shared API rate limits
+// ---------------------------------------------------------------------------
+
+const hit = (uid, bucket = "directions", windowS = 60) =>
+  as(uid, `select consume_rate_limit($1, $2) as n`, [bucket, windowS]).then((r) => r.rows[0].n);
+
+assert.equal(await hit(A), 1);
+assert.equal(await hit(A), 2);
+assert.equal(await hit(A), 3);
+ok("consume_rate_limit counts hits per user and window");
+assert.equal(await hit(B), 1);
+assert.equal(await hit(A, "stops"), 1);
+ok("counters are separate per user and per bucket");
+
+await db.query(`update api_usage set window_start = window_start - interval '1 hour' where user_id = $1`, [A]);
+assert.equal(await hit(A), 1);
+ok("a new window starts from zero");
+
+await rejects(hit(A, "Bad-Bucket!"), /invalid_rate_limit/, "bucket names are validated");
+await rejects(hit(A, "directions", 0), /invalid_rate_limit/, "window length is validated");
+await db.exec(`select set_config('request.jwt.claim.sub', '', false)`);
+await rejects(
+  db.query(`select consume_rate_limit('directions', 60)`),
+  /not_authenticated/,
+  "rate limit needs a signed-in user",
+);
+await rejects(as(A, `select * from api_usage`), /permission denied/, "api_usage hidden from clients");
+await rejects(
+  as(A, `insert into api_usage (user_id, bucket, window_start) values ($1, 'directions', now())`, [A]),
+  /permission denied/,
+  "clients can't reset or forge counters",
+);
+
+console.log("\nALL SQL TESTS PASSED");
