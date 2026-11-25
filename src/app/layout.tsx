@@ -15,6 +15,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  // Let content reach the screen edges on notched phones; padding uses env(safe-area-inset-*).
+  viewportFit: "cover",
   themeColor: "#ffffff",
 };
 

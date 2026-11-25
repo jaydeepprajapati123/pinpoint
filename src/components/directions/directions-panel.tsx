@@ -19,6 +19,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import type { DirectionsState } from "@/hooks/use-directions";
 import { formatArrival, formatDistance, formatDuration } from "@/lib/directions";
@@ -66,9 +67,20 @@ export function DirectionsPanel({
   children?: React.ReactNode;
 }) {
   const busy = state.status === "locating" || state.status === "loading";
+  const ref = useRef<HTMLElement>(null);
+
+  // The side panel may be scrolled down (e.g. to the pin list); bring directions into view.
+  const pinId = state.target.pinId;
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [pinId]);
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border bg-card p-3" aria-label="Directions">
+    <section
+      ref={ref}
+      className="flex scroll-mt-2 flex-col gap-3 rounded-xl border bg-card p-3"
+      aria-label="Directions"
+    >
       <div className="flex items-start gap-2">
         <RouteIcon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
         <h2 className="min-w-0 flex-1 text-sm font-medium break-words">
@@ -76,7 +88,7 @@ export function DirectionsPanel({
         </h2>
         <Button
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
           onClick={onClose}
           aria-label="Close directions"
           title="Close directions"
@@ -157,7 +169,7 @@ export function DirectionsPanel({
                   <span className="min-w-0 flex-1 truncate">Stop: {stop.title}</span>
                   <Button
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     onClick={() => onRemoveStop(stop.pinId)}
                     aria-label={`Remove ${stop.title} from the route`}
                     title="Remove from the route (the pin stays)"

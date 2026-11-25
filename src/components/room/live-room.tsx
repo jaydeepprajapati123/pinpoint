@@ -26,6 +26,7 @@ import { STOP_CATEGORY_META, type StopCategory } from "@/lib/stops/categories";
 import type { StopSuggestion } from "@/lib/stops/types";
 import type { MemberWithProfile } from "@/lib/rooms";
 import type { Room } from "@/lib/supabase/database.types";
+import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
 import { MemberList } from "./member-list";
 import { RoomHeader } from "./room-header";
@@ -55,6 +56,8 @@ export function LiveRoom({
   const [placing, setPlacing] = useState(false);
   const [pinDialog, setPinDialog] = useState<PinDialogTarget | null>(null);
   const [deleting, setDeleting] = useState<Pin | null>(null);
+  /** Phones only: give the side panel most of the screen instead of the map. */
+  const [sheetExpanded, setSheetExpanded] = useState(false);
 
   const { fix, error: locationError } = useLocationSharing({
     roomId: room.id,
@@ -197,7 +200,13 @@ export function LiveRoom({
     <div className="flex h-dvh flex-col">
       <RoomHeader room={room} isOwner={isOwner} memberCount={members.length} />
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <section className="relative min-h-[50dvh] flex-1 overflow-hidden md:min-h-0" aria-label="Map">
+        <section
+          className={cn(
+            "relative flex-1 overflow-hidden md:min-h-0",
+            sheetExpanded ? "min-h-[25dvh]" : "min-h-[50dvh]",
+          )}
+          aria-label="Map"
+        >
           <RoomMap
             people={people}
             pins={mapPins}
@@ -270,7 +279,22 @@ export function LiveRoom({
           )}
         </section>
 
-        <aside className="flex max-h-[45dvh] flex-col gap-3 overflow-y-auto border-t p-3 md:max-h-none md:w-80 md:border-t-0 md:border-l">
+        <aside
+          className={cn(
+            "flex flex-col gap-3 overflow-y-auto border-t px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:max-h-none md:w-80 md:border-t-0 md:border-l md:pt-3",
+            sheetExpanded ? "max-h-[75dvh]" : "max-h-[45dvh]",
+          )}
+        >
+          <button
+            type="button"
+            onClick={() => setSheetExpanded((v) => !v)}
+            className="flex shrink-0 flex-col items-center gap-1 py-1 text-[11px] text-muted-foreground md:hidden"
+            aria-expanded={sheetExpanded}
+            aria-label={sheetExpanded ? "Show more of the map" : "Show more of the panel"}
+          >
+            <span className="h-1 w-10 rounded-full bg-muted-foreground/30" aria-hidden />
+            {sheetExpanded ? "Show map" : "Show more"}
+          </button>
           {isOwner && isGuest && <GuestOwnerBanner roomPath={roomPath(room.code)} />}
           {directions.state.status !== "idle" && (
             <DirectionsPanel

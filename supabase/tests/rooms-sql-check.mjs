@@ -441,4 +441,38 @@ assert.equal((await db.query(`select count(*)::int n from rooms where id = $1`, 
 assert.equal((await db.query(`select count(*)::int n from rooms where id = $1`, [freshRoom.id])).rows[0].n, 1);
 ok("deleted guest's solo room is removed; active guests' rooms untouched");
 
+// ---------------------------------------------------------------------------
+// Phase 6: shared API rate limits
+// ---------------------------------------------------------------------------
+
+const hit = (uid, bucket = "directions", windowS = 60) =>
+  as(uid, `select consume_rate_limit($1, $2) as n`, [bucket, windowS]).then((r) => r.rows[0].n);
+
+assert.equal(await hit(A), 1);
+assert.equal(await hit(A), 2);
+assert.equal(await hit(A), 3);
+ok("consume_rate_limit counts hits per user and window");
+assert.equal(await hit(B), 1);
+assert.equal(await hit(A, "stops"), 1);
+ok("counters are separate per user and per bucket");
+
+await db.query(`update api_usage set window_start = window_start - interval '1 hour' where user_id = $1`, [A]);
+assert.equal(await hit(A), 1);
+ok("a new window starts from zero");
+
+await rejects(hit(A, "Bad-Bucket!"), /invalid_rate_limit/, "bucket names are validated");
+await rejects(hit(A, "directions", 0), /invalid_rate_limit/, "window length is validated");
+await db.exec(`select set_config('request.jwt.claim.sub', '', false)`);
+await rejects(
+  db.query(`select consume_rate_limit('directions', 60)`),
+  /not_authenticated/,
+  "rate limit needs a signed-in user",
+);
+await rejects(as(A, `select * from api_usage`), /permission denied/, "api_usage hidden from clients");
+await rejects(
+  as(A, `insert into api_usage (user_id, bucket, window_start) values ($1, 'directions', now())`, [A]),
+  /permission denied/,
+  "clients can't reset or forge counters",
+);
+
 console.log("\nALL SQL TESTS PASSED");
