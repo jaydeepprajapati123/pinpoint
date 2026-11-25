@@ -1,0 +1,53 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { formatRoomCode, roomPath } from "@/lib/room-code";
+import { firstError, roomCodeSchema } from "@/lib/schemas";
+
+/** Validates the code locally, then lets the room page do the actual join. */
+export function JoinRoomForm() {
+  const router = useRouter();
+  const [code, setCode] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    const parsed = roomCodeSchema.safeParse(code);
+    if (!parsed.success) return setError(firstError(parsed));
+    router.push(roomPath(parsed.data));
+  }
+
+  return (
+    <form onSubmit={onSubmit} className="grid gap-2" noValidate>
+      <Label htmlFor="room-code">Room code</Label>
+      <Input
+        id="room-code"
+        value={code}
+        onChange={(e) => {
+          setCode(formatRoomCode(e.target.value).slice(0, 9));
+          setError(null);
+        }}
+        placeholder="ABCD-2345"
+        autoCapitalize="characters"
+        autoComplete="off"
+        spellCheck={false}
+        inputMode="text"
+        className="font-mono tracking-widest uppercase"
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? "room-code-error" : undefined}
+      />
+      {error && (
+        <p id="room-code-error" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <Button type="submit" variant="secondary" className="mt-1">
+        Join room
+      </Button>
+    </form>
+  );
+}

@@ -1,0 +1,168 @@
+// Hand-written to match supabase/migrations. Once you have the Supabase CLI linked,
+// regenerate with: npx supabase gen types typescript --linked > src/lib/supabase/database.types.ts
+
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+type ProfileRow = {
+  id: string;
+  display_name: string;
+  avatar_color: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type RoomRow = {
+  id: string;
+  code: string;
+  name: string;
+  owner_id: string;
+  created_at: string;
+  last_active_at: string;
+};
+
+type RoomMemberRow = {
+  room_id: string;
+  user_id: string;
+  role: "owner" | "member";
+  is_sharing: boolean;
+  joined_at: string;
+};
+
+type MemberLocationRow = {
+  room_id: string;
+  user_id: string;
+  lat: number;
+  lng: number;
+  accuracy_m: number | null;
+  heading: number | null;
+  speed_mps: number | null;
+  updated_at: string;
+};
+
+export type PinIcon =
+  | "pin" | "flag" | "star" | "food" | "coffee" | "hotel" | "fuel" | "parking" | "camera" | "home" | "alert";
+export type PinVisibility = "private" | "room";
+
+type PinRow = {
+  id: string;
+  room_id: string;
+  owner_id: string;
+  lat: number;
+  lng: number;
+  title: string;
+  message: string;
+  icon: PinIcon;
+  color: string;
+  visibility: PinVisibility;
+  created_at: string;
+  updated_at: string;
+};
+
+type PinInsert = Pick<PinRow, "room_id" | "lat" | "lng" | "title"> &
+  Partial<Pick<PinRow, "message" | "icon" | "color" | "visibility">>;
+type PinUpdate = Partial<Pick<PinRow, "lat" | "lng" | "title" | "message" | "icon" | "color" | "visibility">>;
+
+export type Database = {
+  public: {
+    Tables: {
+      profiles: {
+        Row: ProfileRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      rooms: {
+        Row: RoomRow;
+        Insert: never;
+        Update: never;
+        Relationships: [
+          {
+            foreignKeyName: "rooms_owner_id_fkey";
+            columns: ["owner_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      room_members: {
+        Row: RoomMemberRow;
+        Insert: never;
+        Update: { is_sharing?: boolean };
+        Relationships: [
+          {
+            foreignKeyName: "room_members_room_id_fkey";
+            columns: ["room_id"];
+            isOneToOne: false;
+            referencedRelation: "rooms";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "room_members_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      member_locations: {
+        Row: MemberLocationRow;
+        Insert: never;
+        Update: never;
+        Relationships: [
+          {
+            foreignKeyName: "member_locations_room_id_user_id_fkey";
+            columns: ["room_id", "user_id"];
+            isOneToOne: true;
+            referencedRelation: "room_members";
+            referencedColumns: ["room_id", "user_id"];
+          },
+        ];
+      };
+      pins: {
+        Row: PinRow;
+        Insert: PinInsert;
+        Update: PinUpdate;
+        Relationships: [
+          {
+            foreignKeyName: "pins_room_id_owner_id_fkey";
+            columns: ["room_id", "owner_id"];
+            isOneToOne: false;
+            referencedRelation: "room_members";
+            referencedColumns: ["room_id", "user_id"];
+          },
+        ];
+      };
+    };
+    Views: { [_ in never]: never };
+    Functions: {
+      set_profile: { Args: { p_display_name: string }; Returns: ProfileRow };
+      create_room: { Args: { p_name: string }; Returns: RoomRow };
+      join_room: { Args: { p_code: string }; Returns: Json };
+      leave_room: { Args: { p_room_id: string }; Returns: undefined };
+      regenerate_room_code: { Args: { p_room_id: string }; Returns: string };
+      is_room_member: { Args: { p_room_id: string }; Returns: boolean };
+      shares_room_with: { Args: { p_user_id: string }; Returns: boolean };
+      update_my_location: {
+        Args: {
+          p_room_id: string;
+          p_lat: number;
+          p_lng: number;
+          p_accuracy_m?: number | null;
+          p_heading?: number | null;
+          p_speed_mps?: number | null;
+        };
+        Returns: boolean;
+      };
+    };
+    Enums: { [_ in never]: never };
+    CompositeTypes: { [_ in never]: never };
+  };
+};
+
+export type Profile = ProfileRow;
+export type Room = RoomRow;
+export type RoomMember = RoomMemberRow;
+export type MemberLocationRecord = MemberLocationRow;
+export type PinRecord = PinRow;
