@@ -1,0 +1,12 @@
+# Never upload local secrets; production values live in Vercel → Settings → Environment Variables.
+.env
+.env.*
+!.env.example
+
+# Build output, caches and test artefacts (Vercel builds from source).
+.next
+node_modules
+public/vendor
+test-results
+playwright-report
+*.tsbuildinfo
