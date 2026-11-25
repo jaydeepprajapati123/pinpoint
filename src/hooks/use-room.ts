@@ -36,7 +36,10 @@ export function useRoom(roomId: string | null) {
     };
 
     // DELETE events can't be filtered server-side, so check the primary key ourselves.
-    const close = openChannel(supabase, `room-db:${roomId}`, { config: {} }, (channel) =>
+    // `wait`: report SUBSCRIBED only once the server is really streaming database changes, so the
+    // refetch below can't run in the gap where changes are silently missed.
+    const options = { config: { postgres_changes_options: { wait: true } } };
+    const close = openChannel(supabase, `room-db:${roomId}`, options, (channel) =>
       channel
         .on(
           "postgres_changes",
