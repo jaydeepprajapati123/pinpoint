@@ -18,6 +18,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { formatRoomCode, roomPath } from "@/lib/room-code";
 import { closeRoom, leaveRoom, regenerateRoomCode } from "@/lib/rooms";
 import type { Room } from "@/lib/supabase/database.types";
+import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
 import { InviteDialog } from "./invite-dialog";
 
@@ -27,10 +28,16 @@ export function RoomHeader({
   room,
   isOwner,
   memberCount,
+  avatars,
+  hidden = false,
 }: {
   room: Room;
   isOwner: boolean;
   memberCount: number;
+  /** Small stack of member faces shown in the bar. */
+  avatars?: React.ReactNode;
+  /** Slides away during turn-by-turn navigation. */
+  hidden?: boolean;
 }) {
   const router = useRouter();
   const auth = useAuth();
@@ -45,38 +52,58 @@ export function RoomHeader({
       : "You're the only member, so the room will be deleted.";
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-background px-2 sm:px-4">
+    <header
+      className={cn(
+        "pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] transition-[opacity,translate] duration-300 md:px-4",
+        hidden && "pointer-events-none -translate-y-4 opacity-0",
+      )}
+    >
       <Button
         variant="ghost"
         size="icon"
+        className="map-glass pointer-events-auto size-11 shrink-0 rounded-full"
         nativeButton={false}
         render={<Link href="/" aria-label="Back to home" />}
       >
-        <ArrowLeft />
+        <ArrowLeft className="size-5" />
       </Button>
 
-      <div className="min-w-0 flex-1">
-        <h1 className="truncate text-base font-semibold">{room.name}</h1>
-        <button
-          type="button"
-          onClick={() => copyToClipboard(room.code, "Code copied")}
-          className="font-mono text-xs text-muted-foreground hover:text-foreground"
-          title="Copy room code"
+      <div className="map-glass pointer-events-auto flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full pr-1.5 pl-4 md:max-w-[22rem] md:flex-none">
+        <div className="min-w-0 flex-1 leading-tight">
+          <h1 className="truncate text-[15px] font-semibold tracking-tight">{room.name}</h1>
+          <button
+            type="button"
+            onClick={() => copyToClipboard(room.code, "Code copied")}
+            className="block font-mono text-[11px] tracking-wider text-muted-foreground hover:text-foreground"
+            title="Copy room code"
+          >
+            {formatRoomCode(room.code)}
+          </button>
+        </div>
+        {avatars}
+        <Button
+          size="sm"
+          className="h-8 shrink-0 rounded-full px-3"
+          onClick={() => setDialog("invite")}
         >
-          {formatRoomCode(room.code)}
-        </button>
+          <UserPlus aria-hidden /> Invite
+        </Button>
       </div>
 
-      <Button variant="outline" size="sm" onClick={() => setDialog("invite")}>
-        <UserPlus aria-hidden /> <span className="hidden sm:inline">Invite</span>
-        <span className="sr-only sm:hidden">Invite</span>
-      </Button>
-
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Room options" />}>
-          <EllipsisVertical />
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon"
+              className="map-glass pointer-events-auto size-11 shrink-0 rounded-full"
+              aria-label="Room options"
+            />
+          }
+        >
+          <EllipsisVertical className="size-5" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-52">
+        <DropdownMenuContent align="end" className="w-56">
           {isOwner && (
             <>
               <DropdownMenuItem onClick={() => setDialog("regenerate")}>

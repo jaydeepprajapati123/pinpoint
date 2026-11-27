@@ -12,6 +12,7 @@ import {
   isGeolocationError,
 } from "@/lib/geo/geolocation";
 import { setSharing } from "@/lib/locations";
+import { cn } from "@/lib/utils";
 
 const subscribeNever = () => () => {};
 
@@ -51,24 +52,28 @@ export function ShareToggle({
   }
 
   return (
-    <section className="flex flex-col gap-2 rounded-xl border bg-card p-3" aria-label="Location sharing">
-      <div className="flex items-center gap-3">
+    <section className="flex flex-col gap-1.5" aria-label="Location sharing">
+      <div
+        className={cn(
+          "flex h-12 items-center gap-2.5 rounded-2xl px-2.5 transition-colors",
+          checked ? "bg-accent text-accent-foreground" : "bg-muted",
+        )}
+      >
         <span
-          className={
-            checked
-              ? "flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground"
-              : "flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground"
-          }
+          className={cn(
+            "flex size-8 shrink-0 items-center justify-center rounded-full transition-colors",
+            checked ? "bg-primary text-primary-foreground" : "bg-card text-muted-foreground",
+          )}
           aria-hidden
         >
           <Navigation className="size-4" />
         </span>
-        <div className="min-w-0 flex-1">
-          <label htmlFor={id} className="text-sm font-medium">
+        <div className="min-w-0 flex-1 leading-tight">
+          <label htmlFor={id} className="block truncate text-sm font-semibold">
             Share my location
           </label>
-          <p className="text-xs text-muted-foreground">
-            {checked ? "Everyone in this room can see where you are." : "Only you know where you are."}
+          <p className={cn("truncate text-xs", checked ? "text-accent-foreground/75" : "text-muted-foreground")}>
+            {checked ? "Visible to the room" : "Only you know where you are"}
           </p>
         </div>
         <Switch
@@ -81,11 +86,6 @@ export function ShareToggle({
 
       {unavailable && !sharing && <Note>{unavailable}</Note>}
       {sharing && locationError && <Note>{locationError}</Note>}
-      {sharing && !locationError && (
-        <p className="text-xs text-muted-foreground">
-          Keep this page open. Phones pause sharing when the screen locks or you switch apps.
-        </p>
-      )}
     </section>
   );
 }
