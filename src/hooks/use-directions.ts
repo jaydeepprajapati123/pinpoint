@@ -126,6 +126,14 @@ export function useDirections(myLocation: LatLng | null) {
     [run, target, stops, mode, from],
   );
 
+  /** New route from `from` (e.g. you left the route while navigating) through the stops still ahead. */
+  const reroute = useCallback(
+    (fromHere: LatLng, remainingStops: RouteStop[]) => {
+      if (target) void run(target, remainingStops, mode, fromHere);
+    },
+    [run, target, mode],
+  );
+
   const close = useCallback(() => {
     abort.current?.abort();
     setState({ status: "idle" });
@@ -133,5 +141,5 @@ export function useDirections(myLocation: LatLng | null) {
 
   useEffect(() => () => abort.current?.abort(), []);
 
-  return { state, mode, start, setMode, refresh, addStop, removeStop, close };
+  return { state, mode, start, setMode, refresh, addStop, removeStop, reroute, close };
 }

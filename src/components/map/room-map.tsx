@@ -5,15 +5,14 @@ import {
   Layer,
   Map,
   Marker,
-  NavigationControl,
   Popup,
   Source,
   type MapLayerMouseEvent,
   type MapLayerTouchEvent,
   type MapRef,
 } from "@vis.gl/react-maplibre";
-import { LocateFixed, Plus, Users } from "lucide-react";
-import { getVersion, setWorkerUrl } from "maplibre-gl";
+import { Compass, LocateFixed, Minus, Plus, Users } from "lucide-react";
+import { getVersion, Marker as GlMarker, setWorkerUrl } from "maplibre-gl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Feature, FeatureCollection, LineString, Point, Polygon } from "geojson";
 import { Button } from "@/components/ui/button";
@@ -68,6 +67,26 @@ type Props = {
   suggestions: { items: StopSuggestion[]; target: { lat: number; lng: number }; nonce: number } | null;
   /** Null when no more stops can be added. */
   onAddSuggestion: ((suggestion: StopSuggestion) => void) | null;
+  /** Space covered by floating UI (top bar, bottom sheet, side panel), so the camera works around it. */
+  insets: MapInsets;
+  /** Turn-by-turn mode: a tilted camera that follows you along the route. */
+  navigation: MapNavigation | null;
+  /** You panned the map while it was following you during navigation. */
+  onNavigationInterrupt: () => void;
+};
+
+export type MapInsets = { top: number; bottom: number; left: number };
+
+export type MapNavigation = {
+  puck: { lat: number; lng: number; bearing: number } | null;
+  following: boolean;
+  remaining: [number, number][];
+  travelled: [number, number][];
+  zoom: number;
+  /** Bottom area covered by the navigation footer. */
+  bottomInset: number;
+  /** Changes when the route overview is requested. */
+  overviewNonce: number;
 };
 
 const LONG_PRESS_MS = 550;
@@ -78,8 +97,12 @@ const LONG_PRESS_SLOP_PX = 10;
 setWorkerUrl(`/vendor/maplibre-gl-worker.mjs?v=${getVersion()}`);
 
 const WORLD_VIEW = { longitude: 10, latitude: 25, zoom: 1.2 };
-// Extra room on the right and bottom for the map buttons.
-const FIT_PADDING = { top: 56, left: 56, right: 72, bottom: 104 };
+// Added to the insets (map padding): room for the round map buttons on the right.
+const FIT_PADDING = { top: 40, left: 40, right: 72, bottom: 40 };
+/** Camera tilt while navigating, like a sat-nav. */
+const NAV_PITCH = 55;
+/** How long the puck glides between GPS fixes (ms). */
+const PUCK_GLIDE_MS = 950;
 const CLOSE_ZOOM = 15;
 /** Accuracy circles bigger than this are more noise than help. */
 const MAX_ACCURACY_CIRCLE_M = 2_000;
@@ -125,9 +148,14 @@ function RoomMapView({
   route,
   suggestions,
   onAddSuggestion,
+  insets,
+  navigation,
+  onNavigationInterrupt,
 }: Props) {
   const mapRef = useRef<MapRef>(null);
   const [loaded, setLoaded] = useState(false);
+  const [rotated, setRotated] = useState(false);
+  const navigating = navigation !== null;
   const [selection, setSelection] = useState<Selection | null>(null);
   const fitted = useRef(false);
   const longPress = useRef<{ timer: number; x: number; y: number } | null>(null);
@@ -205,7 +233,7 @@ function RoomMapView({
   const routeNonce = route?.nonce;
   useEffect(() => {
     const map = mapRef.current;
-    if (!loaded || !map || !route) return;
+    if (!loaded || !map || !route || navigating) return;
     const lngs = route.coordinates.map((c) => c[0]);
     const lats = route.coordinates.map((c) => c[1]);
     map.fitBounds(
@@ -252,6 +280,194 @@ function RoomMapView({
     // Only react to new focus requests, not to every position update.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, focus]);
+
+  // Keep the camera's centre inside the uncovered part of the map (above the sheet, beside the panel).
+  const { top: insetTop, bottom: insetBottom, left: insetLeft } = insets;
+  const wasNavigating = useRef(false);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!loaded || !map) return;
+    if (navigating) {
+      wasNavigating.current = true;
+      return;
+    }
+    const padding = { top: insetTop, bottom: insetBottom, left: insetLeft, right: 0 };
+    if (wasNavigating.current) {
+      // Leaving navigation: flatten the camera and go back to north-up in the same move.
+      wasNavigating.current = false;
+      map.easeTo({ padding, pitch: 0, bearing: 0, duration: 600 });
+    } else {
+      map.easeTo({ padding, duration: 300 });
+    }
+  }, [loaded, navigating, insetTop, insetBottom, insetLeft]);
+
+  // Show the compass once the map is rotated or tilted.
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    if (!loaded || !map) return;
+    const update = () => setRotated(Math.abs(map.getBearing()) > 1 || map.getPitch() > 1);
+    map.on("rotate", update);
+    map.on("pitch", update);
+    return () => {
+      map.off("rotate", update);
+      map.off("pitch", update);
+    };
+  }, [loaded]);
+
+  // Panning while navigating stops the camera following you (a "Re-center" button brings it back).
+  const interrupt = useRef(onNavigationInterrupt);
+  useEffect(() => {
+    interrupt.current = onNavigationInterrupt;
+  });
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    if (!loaded || !map || !navigating) return;
+    const onDrag = (e: { originalEvent?: unknown }) => {
+      if (e.originalEvent) interrupt.current();
+    };
+    map.on("dragstart", onDrag);
+    return () => {
+      map.off("dragstart", onDrag);
+    };
+  }, [loaded, navigating]);
+
+  // Enter and leave the navigation camera.
+  const navZoom = navigation?.zoom ?? CLOSE_ZOOM;
+  const navBottom = navigation?.bottomInset ?? 0;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!loaded || !map) return;
+    if (navigating) {
+      const h = map.getContainer().clientHeight;
+      map.easeTo({
+        pitch: NAV_PITCH,
+        zoom: navZoom,
+        padding: { top: Math.round(h * 0.42), bottom: navBottom, left: 0, right: 0 },
+        duration: 900,
+      });
+    }
+    // Only when navigation starts or stops.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, navigating]);
+
+  // Route overview while navigating.
+  const overviewNonce = navigation?.overviewNonce ?? 0;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!loaded || !map || !navigation || overviewNonce === 0) return;
+    const line = navigation.remaining.length > 1 ? navigation.remaining : (route?.coordinates ?? []);
+    if (line.length < 2) return;
+    map.fitBounds(
+      [
+        [Math.min(...line.map((c) => c[0])), Math.min(...line.map((c) => c[1]))],
+        [Math.max(...line.map((c) => c[0])), Math.max(...line.map((c) => c[1]))],
+      ],
+      { padding: 60, pitch: 0, bearing: 0, maxZoom: 17 },
+    );
+    // Only on a new overview request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, overviewNonce]);
+
+  // The navigation puck: an arrow that glides between fixes; the camera rides along while following.
+  const puckTarget = navigation?.puck ?? null;
+  const following = navigation?.following ?? false;
+  const glide = useRef<{
+    marker: GlMarker | null;
+    from: { lat: number; lng: number; bearing: number } | null;
+    to: { lat: number; lng: number; bearing: number } | null;
+    drawn: { lat: number; lng: number; bearing: number } | null;
+    at: number;
+    frame: number;
+    following: boolean;
+  }>({ marker: null, from: null, to: null, drawn: null, at: 0, frame: 0, following: false });
+
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    const g = glide.current;
+    if (!loaded || !map || !navigating) return;
+    const el = document.createElement("div");
+    el.className = "nav-puck";
+    el.innerHTML =
+      '<svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true"><circle cx="24" cy="24" r="20" fill="white" opacity="0.95"/><circle cx="24" cy="24" r="20" fill="none" stroke="rgb(15 23 42 / 0.12)"/><path d="M24 9 L35 36 L24 30 L13 36 Z" fill="var(--route)" stroke="white" stroke-width="2" stroke-linejoin="round"/></svg>';
+    el.style.filter = "drop-shadow(0 2px 6px rgb(15 23 42 / 0.35))";
+    const marker = new GlMarker({ element: el, rotationAlignment: "map", pitchAlignment: "map" });
+    g.marker = marker;
+    let added = false;
+
+    const tick = () => {
+      g.frame = requestAnimationFrame(tick);
+      if (!g.to) return;
+      const t = g.from ? Math.min(1, (performance.now() - g.at) / PUCK_GLIDE_MS) : 1;
+      const from = g.from ?? g.to;
+      let dBearing = ((g.to.bearing - from.bearing + 540) % 360) - 180;
+      if (!Number.isFinite(dBearing)) dBearing = 0;
+      const pos = {
+        lat: from.lat + (g.to.lat - from.lat) * t,
+        lng: from.lng + (g.to.lng - from.lng) * t,
+        bearing: (from.bearing + dBearing * t + 360) % 360,
+      };
+      g.drawn = pos;
+      marker.setLngLat([pos.lng, pos.lat]).setRotation(pos.bearing);
+      if (!added) {
+        marker.addTo(map);
+        added = true;
+      }
+      if (g.following && !map.isMoving()) {
+        map.jumpTo({ center: [pos.lng, pos.lat], bearing: pos.bearing });
+      }
+    };
+    g.frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(g.frame);
+      marker.remove();
+      g.marker = null;
+      g.from = null;
+      g.to = null;
+      g.drawn = null;
+    };
+  }, [loaded, navigating]);
+
+  useEffect(() => {
+    const g = glide.current;
+    if (!puckTarget) return;
+    // Start the glide from wherever the puck is drawn right now.
+    g.from = g.drawn;
+    g.to = puckTarget;
+    g.at = performance.now();
+  }, [puckTarget]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    glide.current.following = following;
+    if (!loaded || !map || !navigating || !following || !puckTarget) return;
+    // Swing back to the follow view (tilted, heading-up) when re-centring.
+    const h = map.getContainer().clientHeight;
+    map.easeTo({
+      center: [puckTarget.lng, puckTarget.lat],
+      bearing: puckTarget.bearing,
+      pitch: NAV_PITCH,
+      zoom: Math.max(map.getZoom(), navZoom - 1),
+      padding: { top: Math.round(h * 0.42), bottom: navBottom, left: 0, right: 0 },
+      duration: 700,
+    });
+    // Only when following is switched on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, navigating, following]);
+
+  const navRemaining = useMemo<Feature<LineString> | null>(
+    () =>
+      navigation && navigation.remaining.length > 1
+        ? { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: navigation.remaining } }
+        : null,
+    [navigation],
+  );
+  const navTravelled = useMemo<Feature<LineString> | null>(
+    () =>
+      navigation && navigation.travelled.length > 1
+        ? { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: navigation.travelled } }
+        : null,
+    [navigation],
+  );
 
   const cancelLongPress = () => {
     if (longPress.current) window.clearTimeout(longPress.current.timer);
@@ -316,8 +532,6 @@ function RoomMapView({
         onTouchCancel={cancelLongPress}
         onDragStart={cancelLongPress}
       >
-        <NavigationControl position="top-right" />
-
         <Source id="accuracy" type="geojson" data={accuracyCircles}>
           <Layer
             id="accuracy-fill"
@@ -331,20 +545,47 @@ function RoomMapView({
           />
         </Source>
 
-        {routeLine && routeStart && (
+        {navigating && navTravelled && (
+          <Source id="nav-travelled" type="geojson" data={navTravelled}>
+            <Layer
+              id="nav-travelled-line"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{ "line-color": "#94a3b8", "line-width": 7, "line-opacity": 0.8 }}
+            />
+          </Source>
+        )}
+        {navigating && navRemaining && (
+          <Source id="nav-remaining" type="geojson" data={navRemaining}>
+            <Layer
+              id="nav-remaining-casing"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{ "line-color": "#1e40af", "line-width": 12 }}
+            />
+            <Layer
+              id="nav-remaining-line"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{ "line-color": "#3b82f6", "line-width": 8 }}
+            />
+          </Source>
+        )}
+
+        {!navigating && routeLine && routeStart && (
           <>
             <Source id="route" type="geojson" data={routeLine}>
               <Layer
                 id="route-casing"
                 type="line"
                 layout={{ "line-cap": "round", "line-join": "round" }}
-                paint={{ "line-color": "#ffffff", "line-width": 9 }}
+                paint={{ "line-color": "#1e40af", "line-width": 10 }}
               />
               <Layer
                 id="route-line"
                 type="line"
                 layout={{ "line-cap": "round", "line-join": "round" }}
-                paint={{ "line-color": "#2563eb", "line-width": 5 }}
+                paint={{ "line-color": "#3b82f6", "line-width": 6 }}
               />
             </Source>
             <Source id="route-start" type="geojson" data={routeStart}>
@@ -352,10 +593,10 @@ function RoomMapView({
                 id="route-start-dot"
                 type="circle"
                 paint={{
-                  "circle-radius": 6,
-                  "circle-color": "#2563eb",
-                  "circle-stroke-color": "#ffffff",
-                  "circle-stroke-width": 3,
+                  "circle-radius": 7,
+                  "circle-color": "#ffffff",
+                  "circle-stroke-color": "#1e40af",
+                  "circle-stroke-width": 4,
                 }}
               />
             </Source>
@@ -512,35 +753,59 @@ function RoomMapView({
         )}
       </Map>
 
-      <div className="absolute right-2.5 bottom-8 flex flex-col gap-2">
+      <div
+        className={cn(
+          "absolute right-3 flex flex-col items-end gap-2.5 transition-[bottom,opacity] duration-300",
+          navigating && "pointer-events-none opacity-0",
+        )}
+        style={{ bottom: "calc(var(--map-bottom, 0px) + 0.75rem)" }}
+      >
+        {rotated && !navigating && (
+          <MapFab
+            label="Point north"
+            onClick={() => mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: 500 })}
+          >
+            <Compass className="size-5 text-red-500" />
+          </MapFab>
+        )}
+        <div className="map-glass hidden flex-col overflow-hidden rounded-full md:flex">
+          <button
+            type="button"
+            className="flex size-11 items-center justify-center hover:bg-muted"
+            onClick={() => mapRef.current?.zoomIn()}
+            aria-label="Zoom in"
+            title="Zoom in"
+          >
+            <Plus className="size-5" />
+          </button>
+          <span className="mx-2.5 h-px bg-border" />
+          <button
+            type="button"
+            className="flex size-11 items-center justify-center hover:bg-muted"
+            onClick={() => mapRef.current?.zoomOut()}
+            aria-label="Zoom out"
+            title="Zoom out"
+          >
+            <Minus className="size-5" />
+          </button>
+        </div>
+        {points.length > 1 && (
+          <MapFab label="Show everyone and all pins" onClick={() => showEveryone()}>
+            <Users className="size-5" />
+          </MapFab>
+        )}
         {me && (
-          <Button
-            variant="secondary"
-            size="icon"
-            className="shadow-md"
+          <MapFab
+            label="Center on me"
             onClick={() => {
               mapRef.current?.flyTo({
                 center: [me.location.lng, me.location.lat],
                 zoom: Math.max(mapRef.current.getZoom(), CLOSE_ZOOM),
               });
             }}
-            aria-label="Center on me"
-            title="Center on me"
           >
-            <LocateFixed />
-          </Button>
-        )}
-        {points.length > 1 && (
-          <Button
-            variant="secondary"
-            size="icon"
-            className="shadow-md"
-            onClick={() => showEveryone()}
-            aria-label="Show everyone and all pins"
-            title="Show everyone and all pins"
-          >
-            <Users />
-          </Button>
+            <LocateFixed className="size-5 text-primary" />
+          </MapFab>
         )}
       </div>
     </div>
@@ -562,5 +827,19 @@ function PersonDetails({ person, now }: { person: MapPerson; now: number }) {
         {kmh !== null && ` · ${kmh} km/h`}
       </p>
     </div>
+  );
+}
+
+function MapFab({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className="map-glass flex size-11 items-center justify-center rounded-full text-foreground transition-transform hover:bg-muted active:scale-95"
+    >
+      {children}
+    </button>
   );
 }

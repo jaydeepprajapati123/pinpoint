@@ -16,25 +16,25 @@ export function PinList({
 }) {
   return (
     <section className="flex flex-col gap-2" aria-labelledby="pins-heading">
-      <h2 id="pins-heading" className="px-1 text-sm font-medium text-muted-foreground">
+      <h2 id="pins-heading" className="px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
         Pins · {pins.length}
       </h2>
       {pins.length === 0 ? (
-        <p className="px-1 text-xs text-muted-foreground">
+        <p className="rounded-2xl border border-dashed px-3 py-3 text-sm text-muted-foreground">
           Right-click or long-press the map, or use <span className="font-medium">Add pin</span>, to mark a place.
         </p>
       ) : (
-        <ul className="flex flex-col">
+        <ul className="flex flex-col overflow-hidden rounded-2xl border bg-card">
           {pins.map((pin) => (
-            <li key={pin.id}>
+            <li key={pin.id} className="border-b px-2 last:border-b-0">
               <button
                 type="button"
                 onClick={() => onFocus(pin.id)}
-                className="flex w-full items-center gap-3 rounded-lg px-1 py-2 text-left hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                className="flex w-full items-center gap-3 rounded-xl px-1.5 py-2.5 text-left hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
                 title="Show on the map"
               >
                 <span
-                  className="flex size-8 shrink-0 items-center justify-center rounded-full text-white"
+                  className="flex size-10 shrink-0 items-center justify-center rounded-full text-white shadow-sm"
                   style={{ backgroundColor: pin.color }}
                 >
                   <PinIcon icon={pin.icon} className="size-4" />

@@ -1,13 +1,17 @@
 "use client";
 
 import { CloudOff, MapPinPlus, MapPinned, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { MemberAvatar } from "@/components/member-avatar";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { GuestOwnerBanner } from "@/components/account/guest-nudges";
 import { useAuth } from "@/components/auth/auth-provider";
-import { DirectionsPanel } from "@/components/directions/directions-panel";
+import { DirectionsPanel, DirectionsPeek } from "@/components/directions/directions-panel";
+import { NAV_FOOTER_HEIGHT, NavigationOverlay } from "@/components/navigation/navigation-overlay";
+import { useNavigation } from "@/hooks/use-navigation";
 import { StopFinder } from "@/components/directions/stop-finder";
 import { RoomMap, type MapFocus, type MapPerson, type MapPin } from "@/components/map/room-map-loader";
+import type { MapInsets } from "@/components/map/room-map";
 import { roomPath } from "@/lib/room-code";
 import { PinDialog, type PinDialogTarget } from "@/components/pins/pin-dialog";
 import { PinList } from "@/components/pins/pin-list";
@@ -27,6 +31,7 @@ import type { StopSuggestion } from "@/lib/stops/types";
 import type { MemberWithProfile } from "@/lib/rooms";
 import type { Room } from "@/lib/supabase/database.types";
 import { cn } from "@/lib/utils";
+import { BottomSheet, useIsDesktop, type SheetSnap } from "./bottom-sheet";
 import { ConfirmDialog } from "./confirm-dialog";
 import { MemberList } from "./member-list";
 import { RoomHeader } from "./room-header";
@@ -56,8 +61,11 @@ export function LiveRoom({
   const [placing, setPlacing] = useState(false);
   const [pinDialog, setPinDialog] = useState<PinDialogTarget | null>(null);
   const [deleting, setDeleting] = useState<Pin | null>(null);
-  /** Phones only: give the side panel most of the screen instead of the map. */
-  const [sheetExpanded, setSheetExpanded] = useState(false);
+  const isDesktop = useIsDesktop();
+  const [snap, setSnap] = useState<SheetSnap>("half");
+  /** Map padding for the floating UI, updated when the sheet settles. */
+  const [sheetHeight, setSheetHeight] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const { fix, error: locationError } = useLocationSharing({
     roomId: room.id,
@@ -205,115 +213,107 @@ export function LiveRoom({
     setPinDialog({ mode: "create", at });
   };
 
-  return (
-    <div className="flex h-dvh flex-col">
-      <RoomHeader room={room} isOwner={isOwner} memberCount={members.length} />
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <section
-          className={cn(
-            "relative flex-1 overflow-hidden md:min-h-0",
-            sheetExpanded ? "min-h-[25dvh]" : "min-h-[50dvh]",
-          )}
-          aria-label="Map"
-        >
-          <RoomMap
-            people={people}
-            pins={mapPins}
-            now={now}
-            focus={focus}
-            placing={placing}
-            onPickLocation={pickLocation}
-            onEditPin={(pin) => setPinDialog({ mode: "edit", pin })}
-            onDeletePin={setDeleting}
-            onDirections={(pin) =>
-              directions.start({ pinId: pin.id, title: pin.title, lat: pin.lat, lng: pin.lng })
-            }
-            route={ready ? { coordinates: ready.route.coordinates, nonce: ready.nonce } : null}
-            suggestions={
-              finder.state.status === "ready"
-                ? {
-                    items: finder.state.result.suggestions,
-                    target: finder.state.result.target,
-                    nonce: finder.state.nonce,
-                  }
-                : null
-            }
-            onAddSuggestion={
-              canAddStop && finder.state.status === "ready"
-                ? (
-                    (category) => (s: StopSuggestion) =>
-                      void addStop(s, category)
-                  )(finder.state.category)
-                : null
-            }
+  // Turn-by-turn navigation. While re-routing the directions state is briefly "loading"; keep
+  // navigating on the previous route until the new one arrives.
+  const [navigating, setNavigating] = useState(false);
+  const [following, setFollowing] = useState(true);
+  const [overviewNonce, setOverviewNonce] = useState(0);
+  const [lastReady, setLastReady] = useState(ready);
+  if (ready && ready !== lastReady) setLastReady(ready);
+  const navActive = navigating && directions.state.status !== "idle" && lastReady !== null;
+  const navRoute = navActive ? (ready ?? lastReady) : null;
+  const nav = useNavigation({
+    active: navActive,
+    route: navRoute?.route ?? null,
+    nonce: navRoute?.nonce ?? null,
+    mode: directions.mode,
+    destinationTitle: navRoute?.target.title ?? "",
+    stops: navRoute?.stops ?? [],
+    onReroute: directions.reroute,
+  });
+
+  const startNavigation = () => {
+    setPlacing(false);
+    setFollowing(true);
+    setNavigating(true);
+  };
+  const exitNavigation = () => {
+    setNavigating(false);
+    setFollowing(true);
+  };
+
+  const startDirections = (pin: Pin) => {
+    directions.start({ pinId: pin.id, title: pin.title, lat: pin.lat, lng: pin.lng });
+    // Show the route: keep just the summary and Start button over the map.
+    setSnap("peek");
+  };
+
+  const mapPeople = useMemo(() => (navActive ? people.filter((p) => !p.isMe) : people), [navActive, people]);
+
+  const insets = useMemo<MapInsets>(
+    () =>
+      isDesktop
+        ? { top: 72, bottom: 0, left: 432 }
+        : { top: 72, bottom: Math.min(sheetHeight, Math.round((typeof window === "undefined" ? 800 : window.innerHeight) * 0.5)), left: 0 },
+    [isDesktop, sheetHeight],
+  );
+
+  const onSheetHeight = useCallback((px: number, settled: boolean) => {
+    rootRef.current?.style.setProperty("--map-bottom", `${px}px`);
+    rootRef.current?.style.setProperty("--sheet-full", px > window.innerHeight * 0.7 ? "1" : "0");
+    if (settled) setSheetHeight(px);
+  }, []);
+
+  useEffect(() => {
+    if (isDesktop) rootRef.current?.style.setProperty("--map-bottom", "0px");
+  }, [isDesktop]);
+
+  const liveCount = members.filter((m) => m.is_sharing && locations[m.user_id]).length;
+  const sheetHeader =
+    directions.state.status !== "idle" ? (
+      <DirectionsPeek state={directions.state} onStart={startNavigation} onClose={directions.close} />
+    ) : (
+      <RoomSummary
+        members={members}
+        liveCount={liveCount}
+        share={
+          <ShareToggle
+            roomId={room.id}
+            userId={currentUserId}
+            sharing={sharing}
+            locationError={locationError}
+            onChanged={refresh}
           />
-
-          <div className="absolute bottom-8 left-2.5">
-            {placing ? (
-              <div className="flex items-center gap-2 rounded-lg border bg-background/95 py-1.5 pr-1.5 pl-3 text-sm shadow-md backdrop-blur">
-                Tap the map where the pin goes
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  onClick={() => setPlacing(false)}
-                  aria-label="Cancel adding a pin"
-                >
-                  <X />
-                </Button>
-              </div>
-            ) : (
-              <Button variant="secondary" className="shadow-md" onClick={() => setPlacing(true)}>
-                <MapPinPlus /> Add pin
-              </Button>
-            )}
-          </div>
-
-          <div className="pointer-events-none absolute top-2.5 left-2.5 flex max-w-[calc(100%-4rem)] flex-col gap-2">
-            {live.loadError && <Overlay tone="warning">{live.loadError}</Overlay>}
-            {live.status === "offline" && (
-              <Overlay>
-                <CloudOff className="size-3.5 shrink-0" aria-hidden />
-                Reconnecting… positions may be out of date.
-              </Overlay>
-            )}
-          </div>
-
-          {people.length === 0 && live.pins.length === 0 && !live.loadError && !placing && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-20 flex justify-center px-4">
-              <Overlay>
-                <MapPinned className="size-4 shrink-0" aria-hidden />
-                No one is sharing yet. Turn on &ldquo;Share my location&rdquo; to appear on the map.
-              </Overlay>
-            </div>
-          )}
-        </section>
-
-        <aside
-          className={cn(
-            "flex flex-col gap-3 overflow-y-auto border-t px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:max-h-none md:w-80 md:border-t-0 md:border-l md:pt-3",
-            sheetExpanded ? "max-h-[75dvh]" : "max-h-[45dvh]",
-          )}
-        >
-          <button
-            type="button"
-            onClick={() => setSheetExpanded((v) => !v)}
-            className="flex shrink-0 flex-col items-center gap-1 py-1 text-[11px] text-muted-foreground md:hidden"
-            aria-expanded={sheetExpanded}
-            aria-label={sheetExpanded ? "Show more of the map" : "Show more of the panel"}
+        }
+        addPin={
+          <Button
+            variant="secondary"
+            className="h-12 shrink-0 rounded-2xl px-4"
+            onClick={() => {
+              setPlacing(true);
+              setSnap("peek");
+            }}
+            disabled={placing}
           >
-            <span className="h-1 w-10 rounded-full bg-muted-foreground/30" aria-hidden />
-            {sheetExpanded ? "Show map" : "Show more"}
-          </button>
-          {isOwner && isGuest && <GuestOwnerBanner roomPath={roomPath(room.code)} />}
+            <MapPinPlus className="size-5" /> Add pin
+          </Button>
+        }
+      />
+    );
+
+  const panelBody = (
+    <>
           {directions.state.status !== "idle" && (
             <DirectionsPanel
               state={directions.state}
               mode={directions.mode}
               now={now}
+              inSheet={!isDesktop}
               onModeChange={directions.setMode}
               onRefresh={directions.refresh}
               onClose={directions.close}
               onRemoveStop={directions.removeStop}
+              onStart={startNavigation}
             >
               {ready && (
                 <StopFinder
@@ -332,13 +332,10 @@ export function LiveRoom({
               )}
             </DirectionsPanel>
           )}
-          <ShareToggle
-            roomId={room.id}
-            userId={currentUserId}
-            sharing={sharing}
-            locationError={locationError}
-            onChanged={refresh}
-          />
+          {isOwner && isGuest && <GuestOwnerBanner roomPath={roomPath(room.code)} />}
+          {people.length === 0 && live.pins.length === 0 && !live.loadError && (
+            <EmptyHint />
+          )}
           <MemberList
             roomId={room.id}
             members={members}
@@ -347,15 +344,140 @@ export function LiveRoom({
             locations={locations}
             online={live.online}
             now={now}
-            onFocus={(userId) => setFocus({ kind: "member", id: userId, nonce: Date.now() })}
+            onFocus={(userId) => {
+              setFocus({ kind: "member", id: userId, nonce: Date.now() });
+              if (!isDesktop) setSnap("half");
+            }}
           />
           <PinList
             pins={live.pins}
             currentUserId={currentUserId}
             authorName={authorName}
-            onFocus={(pinId) => setFocus({ kind: "pin", id: pinId, nonce: Date.now() })}
+            onFocus={(pinId) => {
+              setFocus({ kind: "pin", id: pinId, nonce: Date.now() });
+              if (!isDesktop) setSnap("half");
+            }}
           />
+    </>
+  );
+
+  return (
+    <div ref={rootRef} className="relative h-dvh overflow-hidden bg-muted" style={{ ["--map-bottom" as string]: "0px" }}>
+      <section className="absolute inset-0" aria-label="Map">
+        <RoomMap
+          people={mapPeople}
+          pins={mapPins}
+          now={now}
+          focus={focus}
+          placing={placing}
+          onPickLocation={pickLocation}
+          onEditPin={(pin) => setPinDialog({ mode: "edit", pin })}
+          onDeletePin={setDeleting}
+          onDirections={startDirections}
+          route={ready ? { coordinates: ready.route.coordinates, nonce: ready.nonce } : null}
+          suggestions={
+            finder.state.status === "ready"
+              ? {
+                  items: finder.state.result.suggestions,
+                  target: finder.state.result.target,
+                  nonce: finder.state.nonce,
+                }
+              : null
+          }
+          onAddSuggestion={
+            canAddStop && finder.state.status === "ready"
+              ? (
+                  (category) => (s: StopSuggestion) =>
+                    void addStop(s, category)
+                )(finder.state.category)
+              : null
+          }
+          insets={insets}
+          navigation={
+            navActive && navRoute
+              ? {
+                  puck: nav.view.puck,
+                  following,
+                  remaining: nav.view.remaining,
+                  travelled: nav.view.travelled,
+                  zoom: directions.mode === "car" ? 17 : 18,
+                  bottomInset: NAV_FOOTER_HEIGHT,
+                  overviewNonce,
+                }
+              : null
+          }
+          onNavigationInterrupt={() => setFollowing(false)}
+        />
+      </section>
+
+      <RoomHeader
+        room={room}
+        isOwner={isOwner}
+        memberCount={members.length}
+        hidden={navActive}
+        avatars={<AvatarStack members={members} />}
+      />
+
+      {!navActive && (
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(max(0.75rem,env(safe-area-inset-top))+3.5rem)] z-20 flex flex-col items-center gap-2 px-3 md:items-start md:pl-[calc(432px+0.5rem)]">
+          {placing && (
+            <div className="map-glass pointer-events-auto flex items-center gap-2 rounded-full py-1.5 pr-1.5 pl-4 text-sm font-medium animate-in fade-in slide-in-from-top-2">
+              <MapPinPlus className="size-4 text-primary" aria-hidden />
+              Tap the map where the pin goes
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className="rounded-full"
+                onClick={() => setPlacing(false)}
+                aria-label="Cancel adding a pin"
+              >
+                <X />
+              </Button>
+            </div>
+          )}
+          {live.loadError && <Overlay tone="warning">{live.loadError}</Overlay>}
+          {live.status === "offline" && (
+            <Overlay>
+              <CloudOff className="size-3.5 shrink-0" aria-hidden />
+              Reconnecting… positions may be out of date.
+            </Overlay>
+          )}
+        </div>
+      )}
+
+      {navActive && navRoute ? (
+        <NavigationOverlay
+          view={nav.view}
+          route={navRoute.route}
+          destinationTitle={navRoute.target.title}
+          now={now}
+          following={following}
+          muted={nav.muted}
+          onToggleMute={nav.toggleMute}
+          onRecenter={() => setFollowing(true)}
+          onOverview={() => {
+            setFollowing(false);
+            setOverviewNonce(Date.now());
+          }}
+          onExit={() => {
+            const arrived = nav.view.status === "arrived";
+            exitNavigation();
+            if (arrived) directions.close();
+          }}
+        />
+      ) : isDesktop ? (
+        <aside
+          className="absolute top-[4.5rem] bottom-4 left-4 z-10 flex w-[400px] flex-col gap-4 overflow-y-auto rounded-3xl border bg-card/95 p-4 shadow-xl backdrop-blur-xl"
+          aria-label="Room panel"
+        >
+          {directions.state.status === "idle" && sheetHeader}
+          {panelBody}
         </aside>
+      ) : (
+        <BottomSheet snap={snap} onSnapChange={setSnap} header={sheetHeader} onHeightChange={onSheetHeight}>
+          {panelBody}
+        </BottomSheet>
+      )}
 
         {pinDialog && (
           <PinDialog
@@ -390,7 +512,74 @@ export function LiveRoom({
             live.forgetPin(deleting.id);
           }}
         />
+    </div>
+  );
+}
+
+function AvatarStack({ members }: { members: MemberWithProfile[] }) {
+  const shown = members.slice(0, 3);
+  const extra = members.length - shown.length;
+  return (
+    <span className="hidden shrink-0 items-center -space-x-2 min-[380px]:flex" aria-label={`${members.length} members`} role="img">
+      {shown.map((m) => (
+        <MemberAvatar
+          key={m.user_id}
+          name={m.profile?.display_name ?? "?"}
+          color={m.profile?.avatar_color ?? FALLBACK_COLOR}
+          className="size-7 text-[10px] ring-2 ring-card"
+        />
+      ))}
+      {extra > 0 && (
+        <span className="flex size-7 items-center justify-center rounded-full bg-muted text-[10px] font-semibold ring-2 ring-card">
+          +{extra}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Always-visible top of the room panel: who's here, sharing switch and Add pin. */
+function RoomSummary({
+  members,
+  liveCount,
+  share,
+  addPin,
+}: {
+  members: MemberWithProfile[];
+  liveCount: number;
+  share: ReactNode;
+  addPin: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="text-lg font-semibold tracking-tight">
+          {members.length} {members.length === 1 ? "person" : "people"}
+        </p>
+        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <span
+            className={cn("size-2 rounded-full", liveCount > 0 ? "animate-pulse bg-live" : "bg-muted-foreground/40")}
+            aria-hidden
+          />
+          {liveCount > 0 ? `${liveCount} live on the map` : "No one live yet"}
+        </p>
       </div>
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">{share}</div>
+        {addPin}
+      </div>
+    </div>
+  );
+}
+
+function EmptyHint() {
+  return (
+    <div className="flex items-start gap-3 rounded-2xl bg-accent/60 p-3 text-sm text-accent-foreground">
+      <MapPinned className="mt-0.5 size-5 shrink-0" aria-hidden />
+      <p>
+        No one is sharing yet. Turn on <span className="font-semibold">Share my location</span> to appear on the
+        map, or long-press the map to drop a pin.
+      </p>
     </div>
   );
 }
@@ -400,8 +589,8 @@ function Overlay({ children, tone }: { children: ReactNode; tone?: "warning" }) 
     <p
       className={
         tone === "warning"
-          ? "pointer-events-auto flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50/95 px-3 py-2 text-xs text-amber-900 shadow-sm backdrop-blur"
-          : "pointer-events-auto flex items-center gap-1.5 rounded-lg border bg-background/95 px-3 py-2 text-xs text-muted-foreground shadow-sm backdrop-blur"
+          ? "pointer-events-auto flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50/95 px-3.5 py-2 text-xs font-medium text-amber-900 shadow-md backdrop-blur"
+          : "map-glass pointer-events-auto flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium text-muted-foreground"
       }
     >
       {children}

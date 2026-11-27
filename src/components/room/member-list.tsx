@@ -35,10 +35,10 @@ export function MemberList({
 
   return (
     <section className="flex flex-col gap-2" aria-labelledby="members-heading">
-      <h2 id="members-heading" className="px-1 text-sm font-medium text-muted-foreground">
+      <h2 id="members-heading" className="px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
         Members · {members.length}
       </h2>
-      <ul className="flex flex-col">
+      <ul className="flex flex-col overflow-hidden rounded-2xl border bg-card">
         {members.map((member) => {
           const name = member.profile?.display_name ?? "Unknown";
           const isMe = member.user_id === currentUserId;
@@ -49,7 +49,11 @@ export function MemberList({
           const identity = (
             <>
               <span className="relative">
-                <MemberAvatar name={name} color={member.profile?.avatar_color ?? "#64748b"} />
+                <MemberAvatar
+                  name={name}
+                  color={member.profile?.avatar_color ?? "#64748b"}
+                  className={cn("size-10 text-sm", status.live && "ring-2 ring-live ring-offset-2 ring-offset-card")}
+                />
                 <span
                   className={cn(
                     "absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-background",
@@ -67,23 +71,27 @@ export function MemberList({
                 </span>
                 <span className="block text-xs text-muted-foreground">{status.text}</span>
               </span>
-              {status.live && <Badge variant="secondary">Live</Badge>}
+              {status.live && (
+                <Badge className="rounded-full bg-live/15 text-[color-mix(in_oklch,var(--live),black_25%)] dark:text-live">
+                  Live
+                </Badge>
+              )}
             </>
           );
 
           return (
-            <li key={member.user_id} className="flex items-center gap-1">
+            <li key={member.user_id} className="flex items-center gap-1 border-b px-2 last:border-b-0">
               {location ? (
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-1 py-2 text-left hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                  className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-1.5 py-2.5 text-left hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
                   onClick={() => onFocus(member.user_id)}
                   title={`Show ${isMe ? "yourself" : name} on the map`}
                 >
                   {identity}
                 </button>
               ) : (
-                <div className="flex min-w-0 flex-1 items-center gap-3 px-1 py-2">{identity}</div>
+                <div className="flex min-w-0 flex-1 items-center gap-3 px-1.5 py-2.5">{identity}</div>
               )}
               {isOwner && !isMe && (
                 <Button
