@@ -21,11 +21,14 @@ export function InviteDialog({
   onOpenChange,
   roomName,
   code,
+  locked = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   roomName: string;
   code: string;
+  /** New people can't join while the room is locked. */
+  locked?: boolean;
 }) {
   const canShare = useSyncExternalStore(
     noop,
@@ -67,6 +70,11 @@ export function InviteDialog({
           <DialogTitle>Invite people</DialogTitle>
           <DialogDescription>Anyone with this code or link can join {roomName}.</DialogDescription>
         </DialogHeader>
+        {locked && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+            This room is locked, so no one new can join until the owner unlocks it.
+          </p>
+        )}
         <p
           className="rounded-lg bg-muted py-4 text-center font-mono text-3xl font-semibold tracking-[0.2em] select-all"
           aria-label={`Room code ${code.split("").join(" ")}`}

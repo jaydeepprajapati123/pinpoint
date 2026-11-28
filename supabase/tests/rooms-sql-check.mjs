@@ -475,4 +475,23 @@ await rejects(
   "clients can't reset or forge counters",
 );
 
+// --- Room lock (20261128000000_room_lock.sql) ---
+{
+  const locked = (await as(A, `select * from create_room('Locked trip')`)).rows[0];
+  assert.equal((await as(B, `select join_room($1) as r`, [locked.code])).rows[0].r.status, "ok");
+  await rejects(as(B, `select set_room_locked($1, true)`, [locked.id]), /not_room_owner/, "only the owner can lock a room");
+  await as(A, `select set_room_locked($1, true)`, [locked.id]);
+  assert.equal((await as(B, `select is_locked from rooms where id = $1`, [locked.id])).rows[0].is_locked, true);
+  ok("owner locks the room; members can see it's locked");
+  assert.equal((await as(C, `select join_room($1) as r`, [locked.code])).rows[0].r.status, "locked");
+  assert.equal((await as(C, `select * from rooms where id = $1`, [locked.id])).rows.length, 0);
+  ok("newcomers can't join a locked room");
+  assert.equal((await as(B, `select join_room($1) as r`, [locked.code])).rows[0].r.status, "ok");
+  ok("existing members can still open a locked room");
+  await as(A, `select set_room_locked($1, false)`, [locked.id]);
+  assert.equal((await as(C, `select join_room($1) as r`, [locked.code])).rows[0].r.status, "ok");
+  ok("unlocking lets people join again");
+  await rejects(as(B, `update rooms set is_locked = false where id = $1`, [locked.id]), /permission denied/, "clients can't flip the lock directly");
+}
+
 console.log("\nALL SQL TESTS PASSED");

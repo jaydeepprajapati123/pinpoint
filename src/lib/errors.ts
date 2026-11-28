@@ -18,6 +18,9 @@ export function friendlyError(error: unknown): string {
   if (/member_locations|update_my_location/.test(message) && /could not find|does not exist/i.test(message)) {
     return "Live location isn't set up in the database yet. Run supabase/migrations/20261125010000_live_location.sql in the Supabase SQL Editor.";
   }
+  if (/set_room_locked/.test(message) && /could not find|does not exist/i.test(message)) {
+    return "Locking rooms isn't set up in the database yet. Run supabase/migrations/20261128000000_room_lock.sql in the Supabase SQL Editor.";
+  }
   if (/public\.pins\b|'pins'/.test(message) && /could not find|does not exist/i.test(message)) {
     return "Pins aren't set up in the database yet. Run supabase/migrations/20261125020000_pins.sql in the Supabase SQL Editor.";
   }

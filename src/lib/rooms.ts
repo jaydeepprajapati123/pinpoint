@@ -39,6 +39,11 @@ export async function regenerateRoomCode(roomId: string): Promise<string> {
   return data;
 }
 
+export async function setRoomLocked(roomId: string, locked: boolean): Promise<void> {
+  const { error } = await db().rpc("set_room_locked", { p_room_id: roomId, p_locked: locked });
+  if (error) throw error;
+}
+
 export async function removeMember(roomId: string, userId: string): Promise<void> {
   const { error } = await db().from("room_members").delete().eq("room_id", roomId).eq("user_id", userId);
   if (error) throw error;

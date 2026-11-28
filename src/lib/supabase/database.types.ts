@@ -18,6 +18,8 @@ type RoomRow = {
   owner_id: string;
   created_at: string;
   last_active_at: string;
+  /** Added by 20261128000000_room_lock.sql; missing before that migration runs. */
+  is_locked?: boolean;
 };
 
 type RoomMemberRow = {
@@ -142,6 +144,7 @@ export type Database = {
       join_room: { Args: { p_code: string }; Returns: Json };
       leave_room: { Args: { p_room_id: string }; Returns: undefined };
       regenerate_room_code: { Args: { p_room_id: string }; Returns: string };
+      set_room_locked: { Args: { p_room_id: string; p_locked: boolean }; Returns: undefined };
       is_room_member: { Args: { p_room_id: string }; Returns: boolean };
       shares_room_with: { Args: { p_user_id: string }; Returns: boolean };
       consume_rate_limit: { Args: { p_bucket: string; p_window_seconds: number }; Returns: number };
