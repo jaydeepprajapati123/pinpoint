@@ -40,25 +40,6 @@ export function shouldResendEta(prev: EtaShare | null, next: EtaShare | null): b
   return next.sentAt - prev.sentAt >= RESEND_EVERY_MS;
 }
 
-/**
- * Reads everyone's ETA out of a presence state (`{ [userId]: metas[] }`). A user with the room open
- * in several tabs may have several metas; the newest estimate wins.
- */
-export function etasFromPresence(state: Record<string, unknown[]>): Record<string, EtaShare> {
-  const out: Record<string, EtaShare> = {};
-  for (const [userId, metas] of Object.entries(state)) {
-    for (const meta of metas) {
-      const raw = (meta as { eta?: unknown } | null)?.eta;
-      if (raw == null) continue;
-      const parsed = etaShareSchema.safeParse(raw);
-      if (!parsed.success) continue;
-      const current = out[userId];
-      if (!current || parsed.data.sentAt > current.sentAt) out[userId] = parsed.data;
-    }
-  }
-  return out;
-}
-
 /** ETAs that are recent enough to show. */
 export function freshEtas(etas: Record<string, EtaShare>, now: number): Record<string, EtaShare> {
   const out: Record<string, EtaShare> = {};

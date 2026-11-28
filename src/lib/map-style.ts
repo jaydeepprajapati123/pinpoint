@@ -4,3 +4,8 @@
  */
 export const MAP_STYLE_URL =
   process.env.NEXT_PUBLIC_MAP_STYLE_URL || "https://tiles.openfreemap.org/styles/liberty";
+
+/** Used in dark mode. Set NEXT_PUBLIC_MAP_STYLE_DARK_URL alongside a custom light style. */
+export const MAP_STYLE_DARK_URL =
+  process.env.NEXT_PUBLIC_MAP_STYLE_DARK_URL ||
+  (process.env.NEXT_PUBLIC_MAP_STYLE_URL ? MAP_STYLE_URL : "https://tiles.openfreemap.org/styles/dark");

@@ -475,4 +475,134 @@ await rejects(
   "clients can't reset or forge counters",
 );
 
+// --- Room lock (20261128000000_room_lock.sql) ---
+{
+  const locked = (await as(A, `select * from create_room('Locked trip')`)).rows[0];
+  assert.equal((await as(B, `select join_room($1) as r`, [locked.code])).rows[0].r.status, "ok");
+  await rejects(as(B, `select set_room_locked($1, true)`, [locked.id]), /not_room_owner/, "only the owner can lock a room");
+  await as(A, `select set_room_locked($1, true)`, [locked.id]);
+  assert.equal((await as(B, `select is_locked from rooms where id = $1`, [locked.id])).rows[0].is_locked, true);
+  ok("owner locks the room; members can see it's locked");
+  assert.equal((await as(C, `select join_room($1) as r`, [locked.code])).rows[0].r.status, "locked");
+  assert.equal((await as(C, `select * from rooms where id = $1`, [locked.id])).rows.length, 0);
+  ok("newcomers can't join a locked room");
+  assert.equal((await as(B, `select join_room($1) as r`, [locked.code])).rows[0].r.status, "ok");
+  ok("existing members can still open a locked room");
+  await as(A, `select set_room_locked($1, false)`, [locked.id]);
+  assert.equal((await as(C, `select join_room($1) as r`, [locked.code])).rows[0].r.status, "ok");
+  ok("unlocking lets people join again");
+  await rejects(as(B, `update rooms set is_locked = false where id = $1`, [locked.id]), /permission denied/, "clients can't flip the lock directly");
+}
+
+// --- Chat (20261128010000_chat.sql) ---
+{
+  const chat = (await as(A, `select * from create_room('Chat room')`)).rows[0];
+  await as(B, `select join_room($1)`, [chat.code]);
+  const msg = (await as(B, `insert into messages (room_id, body) values ($1, '  hello  ') returning *`, [chat.id])).rows[0];
+  assert.equal(msg.body, "hello");
+  assert.equal(msg.user_id, B);
+  ok("members post messages as themselves, trimmed");
+  const sent = await db.query(`select event, payload from realtime.messages where topic = $1 and event like 'message%' order by id`, [`room:${chat.id}`]);
+  assert.equal(sent.rows.at(-1).event, "message");
+  assert.equal(sent.rows.at(-1).payload.body, "hello");
+  assert.equal(sent.rows.at(-1).payload.room_id, undefined);
+  ok("new messages are broadcast to the room channel");
+  assert.equal((await as(A, `select * from messages where room_id = $1`, [chat.id])).rows.length, 1);
+  assert.equal((await as(C, `select * from messages where room_id = $1`, [chat.id])).rows.length, 0);
+  ok("only members read messages");
+  await rejects(as(C, `insert into messages (room_id, body) values ($1, 'hi')`, [chat.id]), /row-level security|violates/, "non-members can't post");
+  await rejects(as(B, `insert into messages (room_id, user_id, body) values ($1, $2, 'fake')`, [chat.id, A]), /permission denied/, "can't post as someone else");
+  await rejects(as(B, `insert into messages (room_id, body) values ($1, '   ')`, [chat.id]), /check constraint|violates/, "empty messages are rejected");
+  await rejects(as(B, `update messages set body = 'edited' where id = $1`, [msg.id]), /permission denied/, "messages can't be edited");
+  const aDel = await as(C, `delete from messages where id = $1 returning id`, [msg.id]);
+  assert.equal(aDel.rows.length, 0);
+  ok("non-members can't delete messages");
+  const own = (await as(A, `insert into messages (room_id, body) values ($1, 'owner here') returning id`, [chat.id])).rows[0];
+  assert.equal((await as(B, `delete from messages where id = $1 returning id`, [own.id])).rows.length, 0);
+  ok("members can't delete others' messages");
+  assert.equal((await as(A, `delete from messages where id = $1 returning id`, [msg.id])).rows.length, 1);
+  ok("the room owner can remove any message");
+  const removed = await db.query(`select payload from realtime.messages where topic = $1 and event = 'message_removed' order by id desc limit 1`, [`room:${chat.id}`]);
+  assert.equal(removed.rows[0].payload.id, msg.id);
+  ok("deleted messages are announced");
+  for (let i = 0; i < 20; i++) await as(B, `insert into messages (room_id, body) values ($1, $2)`, [chat.id, `m${i}`]);
+  await rejects(as(B, `insert into messages (room_id, body) values ($1, 'one too many')`, [chat.id]), /too_many_messages/, "flood guard: 20 messages a minute");
+  await as(B, `select leave_room($1)`, [chat.id]);
+  assert.equal((await as(A, `select * from messages where room_id = $1 and user_id = $2`, [chat.id, B])).rows.length, 0);
+  ok("leaving a room deletes your messages in it");
+}
+
+// --- Pin reactions (20261128020000_pin_reactions.sql) ---
+{
+  const r = (await as(A, `select * from create_room('Reactions')`)).rows[0];
+  await as(B, `select join_room($1)`, [r.code]);
+  const shared = (await as(A, `insert into pins (room_id, lat, lng, title, visibility) values ($1, 1, 1, 'Cafe', 'room') returning id`, [r.id])).rows[0];
+  const secret = (await as(A, `insert into pins (room_id, lat, lng, title) values ($1, 1, 1, 'Mine') returning id`, [r.id])).rows[0];
+  const added = (await as(B, `insert into pin_reactions (pin_id, emoji) values ($1, '👍') returning *`, [shared.id])).rows[0];
+  assert.equal(added.room_id, r.id);
+  assert.equal(added.user_id, B);
+  ok("members react to shared pins; room comes from the pin");
+  const sent = await db.query(`select event, payload from realtime.messages where topic = $1 and event like 'reaction%' order by id desc limit 1`, [`room:${r.id}`]);
+  assert.equal(sent.rows[0].event, "reaction_added");
+  assert.deepEqual(sent.rows[0].payload, { pin_id: shared.id, user_id: B, emoji: "👍" });
+  ok("reactions on shared pins are broadcast");
+  await rejects(as(B, `insert into pin_reactions (pin_id, emoji) values ($1, '👍')`, [secret.id]), /pin_not_found|row-level security|violates/, "can't react to someone else's private pin");
+  await as(A, `insert into pin_reactions (pin_id, emoji) values ($1, '❤️')`, [secret.id]);
+  assert.equal((await as(B, `select * from pin_reactions where pin_id = $1`, [secret.id])).rows.length, 0);
+  ok("reactions on a private pin stay private");
+  await rejects(as(B, `insert into pin_reactions (pin_id, emoji) values ($1, '💩')`, [shared.id]), /check constraint|violates/, "only the offered emoji are allowed");
+  await rejects(as(B, `insert into pin_reactions (pin_id, emoji) values ($1, '👍')`, [shared.id]), /duplicate key|unique/, "one of each emoji per person");
+  await rejects(as(C, `insert into pin_reactions (pin_id, emoji) values ($1, '🎉')`, [shared.id]), /pin_not_found|row-level security|violates/, "non-members can't react");
+  assert.equal((await as(A, `delete from pin_reactions where pin_id = $1 and user_id = $2 returning *`, [shared.id, B])).rows.length, 0);
+  ok("you can't remove someone else's reaction");
+  assert.equal((await as(B, `delete from pin_reactions where pin_id = $1 and user_id = $2 returning *`, [shared.id, B])).rows.length, 1);
+  const gone = await db.query(`select event from realtime.messages where topic = $1 and event like 'reaction%' order by id desc limit 1`, [`room:${r.id}`]);
+  assert.equal(gone.rows[0].event, "reaction_removed");
+  ok("removing your reaction is broadcast");
+  await as(B, `insert into pin_reactions (pin_id, emoji) values ($1, '🎉')`, [shared.id]);
+  await as(A, `delete from pins where id = $1`, [shared.id]);
+  assert.equal((await db.query(`select count(*)::int as n from pin_reactions where pin_id = $1`, [shared.id])).rows[0].n, 0);
+  ok("reactions go away with their pin");
+}
+
+// --- Polls (20261128030000_polls.sql) ---
+{
+  const r = (await as(A, `select * from create_room('Polls')`)).rows[0];
+  await as(B, `select join_room($1)`, [r.code]);
+  const pin = async (uid, vis = "room") =>
+    (await as(uid, `insert into pins (room_id, lat, lng, title, visibility) values ($1, 1, 1, 'P', $2) returning id`, [r.id, vis])).rows[0].id;
+  const p1 = await pin(A), p2 = await pin(B), p3 = await pin(A), priv = await pin(A, "private");
+  const poll = (await as(B, `insert into polls (room_id, question, pin_ids) values ($1, ' Dinner? ', $2) returning *`, [r.id, [p1, p2]])).rows[0];
+  assert.equal(poll.question, "Dinner?");
+  assert.equal(poll.owner_id, B);
+  ok("members create polls over shared pins");
+  await rejects(as(B, `insert into polls (room_id, question, pin_ids) values ($1, 'x', $2)`, [r.id, [p1, priv]]), /poll_bad_options/, "private pins can't be options");
+  await rejects(as(B, `insert into polls (room_id, question, pin_ids) values ($1, 'x', $2)`, [r.id, [p1, p1]]), /poll_duplicate_options/, "options must be distinct");
+  await rejects(as(B, `insert into polls (room_id, question, pin_ids) values ($1, 'x', $2)`, [r.id, [p1]]), /check constraint|violates/, "at least two options");
+  await rejects(as(C, `insert into polls (room_id, question, pin_ids) values ($1, 'x', $2)`, [r.id, [p1, p2]]), /row-level security|violates|poll_bad/, "non-members can't create polls");
+  await as(A, `insert into poll_votes (poll_id, pin_id) values ($1, $2)`, [poll.id, p1]);
+  await as(B, `insert into poll_votes (poll_id, pin_id) values ($1, $2)`, [poll.id, p1]);
+  await as(B, `update poll_votes set pin_id = $2 where poll_id = $1 and user_id = $3`, [poll.id, p2, B]);
+  const votes = (await as(A, `select user_id, pin_id, room_id from poll_votes where poll_id = $1 order by user_id`, [poll.id])).rows;
+  assert.deepEqual(votes.map((v) => [v.user_id, v.pin_id]), [[A, p1], [B, p2]]);
+  assert.equal(votes[0].room_id, r.id);
+  ok("one vote each, changeable");
+  await rejects(as(A, `insert into poll_votes (poll_id, pin_id) values ($1, $2)`, [poll.id, p2]), /duplicate key|unique/, "can't vote twice");
+  await rejects(as(B, `update poll_votes set pin_id = $2 where poll_id = $1 and user_id = $3`, [poll.id, p3, B]), /poll_bad_option/, "votes must be for an option");
+  assert.equal((await as(A, `update poll_votes set pin_id = $2 where poll_id = $1 and user_id = $3 returning *`, [poll.id, p1, B])).rows.length, 0);
+  ok("you can't change someone else's vote");
+  assert.equal((await as(C, `select * from poll_votes where poll_id = $1`, [poll.id])).rows.length, 0);
+  ok("non-members can't see votes");
+  const changes = await db.query(`select count(*)::int as n from realtime.messages where topic = $1 and event = 'poll_changed'`, [`room:${r.id}`]);
+  assert.ok(changes.rows[0].n >= 4);
+  ok("poll changes are broadcast");
+  await rejects(as(C, `select set_poll_closed($1, true)`, [poll.id]), /not_poll_owner/, "outsiders can't close a poll");
+  await as(A, `select set_poll_closed($1, true)`, [poll.id]);
+  await rejects(as(A, `update poll_votes set pin_id = $2 where poll_id = $1 and user_id = $3`, [poll.id, p2, A]), /poll_closed/, "no voting once closed (room owner closed it)");
+  await rejects(as(B, `update polls set is_closed = false where id = $1`, [poll.id]), /permission denied/, "polls can't be edited directly");
+  assert.equal((await as(A, `delete from polls where id = $1 returning id`, [poll.id])).rows.length, 1);
+  assert.equal((await db.query(`select count(*)::int as n from poll_votes where poll_id = $1`, [poll.id])).rows[0].n, 0);
+  ok("room owner can delete a poll; its votes go with it");
+}
+
 console.log("\nALL SQL TESTS PASSED");

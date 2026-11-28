@@ -21,6 +21,10 @@ Share live location with a group in a room, pin places with messages, get direct
    3. [`20261125020000_pins.sql`](supabase/migrations/20261125020000_pins.sql): pins.
    4. [`20261125030000_guest_cleanup.sql`](supabase/migrations/20261125030000_guest_cleanup.sql): cleanup job for inactive guests (see below).
    5. [`20261125040000_api_rate_limits.sql`](supabase/migrations/20261125040000_api_rate_limits.sql): shared rate limits for directions and stop search. Without it the app still works, but limits are counted per server instance.
+   6. [`20261128000000_room_lock.sql`](supabase/migrations/20261128000000_room_lock.sql): lets the owner lock a room so no one new can join.
+   7. [`20261128010000_chat.sql`](supabase/migrations/20261128010000_chat.sql): room chat.
+   8. [`20261128020000_pin_reactions.sql`](supabase/migrations/20261128020000_pin_reactions.sql): emoji reactions on pins.
+   9. [`20261128030000_polls.sql`](supabase/migrations/20261128030000_polls.sql): polls where the room votes on shared pins.
 
    Only run the ones you haven't run yet.
 4. **Set up email accounts** (for *Save your account*):
@@ -65,6 +69,16 @@ Stop suggestions use OpenStreetMap data from the public [Nominatim](https://nomi
 ### Optional: another map style
 
 The map uses [OpenFreeMap](https://openfreemap.org) tiles (free, no key). To use another MapLibre style, set `NEXT_PUBLIC_MAP_STYLE_URL` in `.env.local`.
+
+### Optional: Continue with Google
+
+The sign-in page and the guest "Save your account" card can offer Google. It stays hidden until you set it up:
+
+1. In Google Cloud, create an OAuth client (type *Web application*) with the redirect URI Supabase shows you.
+2. In Supabase → Authentication → Sign In / Providers, enable **Google** with that client's ID and secret.
+3. To let guests keep their rooms when they save with Google, also enable **Manual linking** there.
+4. Make sure your site's `/auth/confirm` URL is allowed under Authentication → URL Configuration (it already is if email links work).
+5. Set `NEXT_PUBLIC_GOOGLE_AUTH=1` (locally in `.env.local`, and in Vercel's environment variables) and redeploy.
 
 ### Optional: clean up inactive guests
 

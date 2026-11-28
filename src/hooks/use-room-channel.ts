@@ -2,7 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { etasFromPresence, type EtaShare } from "@/lib/eta";
+import {
+  fetchMessages,
+  mergeMessages,
+  messageRemovedSchema,
+  messageRowSchema,
+  type ChatMessage,
+} from "@/lib/chat";
+import type { EtaShare } from "@/lib/eta";
+import { fetchPolls, pollChangedSchema, type Poll } from "@/lib/polls";
+import { fetchReactions, reactionKey, reactionSchema, type Reaction } from "@/lib/reactions";
+import { parsePresence, type PresenceExtras } from "@/lib/presence";
 import { friendlyError } from "@/lib/errors";
 import {
   fetchLocations,
@@ -25,11 +35,36 @@ export type RoomLive = {
   pins: Pin[];
   /** User ids with the room open right now (Realtime presence). */
   online: ReadonlySet<string>;
-  /** What members navigating somewhere have published (Realtime presence), by user id. */
+  /** What members publish in Realtime presence (ETA, SOS, battery…), by user id. */
+  presence: Record<string, PresenceExtras>;
+  /** What members navigating somewhere have published, by user id. */
   etas: Record<string, EtaShare>;
   /** Publish (or with null, withdraw) your own ETA. */
   shareEta: (eta: EtaShare | null) => void;
+  /** Change your own published extras; `undefined` values withdraw that item. */
+  updatePresence: (patch: Partial<PresenceExtras>) => void;
   status: ChannelStatus;
+  /** Emoji reactions on the pins you can see. */
+  reactions: Reaction[];
+  /** False when reactions aren't set up in the database (migration not run). */
+  reactionsAvailable: boolean;
+  /** Apply your own reaction change right away. */
+  applyReaction: (reaction: Reaction, on: boolean) => void;
+  /** The room's polls, newest first. */
+  polls: Poll[];
+  /** False when polls aren't set up in the database (migration not run). */
+  pollsAvailable: boolean;
+  /** True once polls have been loaded at least once. */
+  pollsLoaded: boolean;
+  /** Reload polls now (after your own vote or change). */
+  reloadPolls: () => void;
+  /** Room chat, oldest first. */
+  messages: ChatMessage[];
+  /** False when chat isn't set up in the database (migration not run). */
+  chatAvailable: boolean;
+  /** Show a message you just posted right away (the broadcast may arrive later). */
+  applyMessage: (message: ChatMessage) => void;
+  forgetMessage: (id: string) => void;
   /** Set when positions or pins couldn't be loaded (e.g. a migration hasn't been run). */
   loadError: string | null;
   /** Apply the result of your own create/update right away (private pins are never broadcast). */
@@ -56,10 +91,18 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
   const [locations, setLocations] = useState<Record<string, MemberLocation>>({});
   const [pinsById, setPinsById] = useState<Record<string, Pin>>({});
   const [online, setOnline] = useState<ReadonlySet<string>>(EMPTY_SET);
-  const [etas, setEtas] = useState<Record<string, EtaShare>>({});
+  const [presence, setPresence] = useState<Record<string, PresenceExtras>>({});
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [reactionsByKey, setReactionsByKey] = useState<Record<string, Reaction>>({});
+  const [polls, setPolls] = useState<Poll[]>([]);
+  const [pollsAvailable, setPollsAvailable] = useState(true);
+  const [pollsLoaded, setPollsLoaded] = useState(false);
+  const reloadPollsRef = useRef<() => void>(() => {});
+  const [reactionsAvailable, setReactionsAvailable] = useState(true);
+  const [chatAvailable, setChatAvailable] = useState(true);
   const channelRef = useRef<RealtimeChannel | null>(null);
-  /** Your current presence payload's ETA, re-sent on every (re)connect. */
-  const myEta = useRef<EtaShare | null>(null);
+  /** Your current presence extras, re-sent on every (re)connect. */
+  const mine = useRef<PresenceExtras>({});
   const [status, setStatus] = useState<ChannelStatus>("connecting");
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -92,7 +135,52 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       setPinsById(Object.fromEntries(rows.map((pin) => [pin.id, pin])));
     };
 
+    // Chat is optional (its own migration); failing to load it never blocks the map.
+    const loadMessages = async () => {
+      try {
+        const rows = await fetchMessages(roomId);
+        if (cancelled) return;
+        setMessages((prev) => mergeMessages(prev, rows));
+        setChatAvailable(true);
+      } catch {
+        if (!cancelled) setChatAvailable(false);
+      }
+    };
+
+    const loadReactions = async () => {
+      try {
+        const rows = await fetchReactions(roomId);
+        if (cancelled) return;
+        setReactionsByKey(Object.fromEntries(rows.map((r) => [reactionKey(r), r])));
+        setReactionsAvailable(true);
+      } catch {
+        if (!cancelled) setReactionsAvailable(false);
+      }
+    };
+
+    // Polls change in several tables; a change notice just triggers a (coalesced) reload.
+    let pollTimer: number | undefined;
+    const loadPolls = async () => {
+      try {
+        const rows = await fetchPolls(roomId);
+        if (cancelled) return;
+        setPolls(rows);
+        setPollsAvailable(true);
+        setPollsLoaded(true);
+      } catch {
+        if (!cancelled) setPollsAvailable(false);
+      }
+    };
+    const schedulePolls = () => {
+      window.clearTimeout(pollTimer);
+      pollTimer = window.setTimeout(() => void loadPolls(), 250);
+    };
+    reloadPollsRef.current = schedulePolls;
+
     const load = async () => {
+      void loadMessages();
+      void loadPolls();
+      void loadReactions();
       const results = await Promise.allSettled([loadLocations(), loadPins()]);
       if (cancelled) return;
       const failed = results.find((r) => r.status === "rejected");
@@ -127,18 +215,37 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
             if (pinsRef.current[parsed.data.id]?.owner_id === userId) void loadPins().catch(() => {});
             else setPinsById((prev) => without(prev, parsed.data.id));
           })
+          .on("broadcast", { event: "reaction_added" }, ({ payload }) => {
+            const parsed = reactionSchema.safeParse(payload);
+            if (parsed.success) setReactionsByKey((prev) => ({ ...prev, [reactionKey(parsed.data)]: parsed.data }));
+          })
+          .on("broadcast", { event: "reaction_removed" }, ({ payload }) => {
+            const parsed = reactionSchema.safeParse(payload);
+            if (parsed.success) setReactionsByKey((prev) => without(prev, reactionKey(parsed.data)));
+          })
+          .on("broadcast", { event: "poll_changed" }, ({ payload }) => {
+            if (pollChangedSchema.safeParse(payload).success) schedulePolls();
+          })
+          .on("broadcast", { event: "message" }, ({ payload }) => {
+            const parsed = messageRowSchema.safeParse(payload);
+            if (parsed.success) setMessages((prev) => mergeMessages(prev, [parsed.data]));
+          })
+          .on("broadcast", { event: "message_removed" }, ({ payload }) => {
+            const parsed = messageRemovedSchema.safeParse(payload);
+            if (parsed.success) setMessages((prev) => prev.filter((m) => m.id !== parsed.data.id));
+          })
           .on("presence", { event: "sync" }, () => {
             if (cancelled) return;
             const state = channel.presenceState();
             setOnline(new Set(Object.keys(state)));
-            setEtas(etasFromPresence(state));
+            setPresence(parsePresence(state));
           })
           .subscribe((state, err) => {
             if (cancelled) return;
             if (state === "SUBSCRIBED") {
               setStatus("live");
               channelRef.current = channel;
-              void channel.track(presencePayload(myEta.current));
+              void channel.track(presencePayload(mine.current));
               void load();
             } else if (state === "CHANNEL_ERROR" || state === "TIMED_OUT") {
               // Realtime keeps retrying on its own; show the map as possibly out of date meanwhile.
@@ -153,15 +260,30 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     return () => {
       cancelled = true;
       channelRef.current = null;
-      setEtas({});
+      setPresence({});
+      setMessages([]);
+      setReactionsByKey({});
+      setPolls([]);
+      setPollsLoaded(false);
+      window.clearTimeout(pollTimer);
+      reloadPollsRef.current = () => {};
       close();
     };
   }, [roomId, userId]);
 
-  const shareEta = useCallback((eta: EtaShare | null) => {
-    myEta.current = eta;
-    void channelRef.current?.track(presencePayload(eta));
+  const updatePresence = useCallback((patch: Partial<PresenceExtras>) => {
+    const next: PresenceExtras = { ...mine.current, ...patch };
+    for (const k of Object.keys(next) as (keyof PresenceExtras)[]) if (next[k] === undefined) delete next[k];
+    mine.current = next;
+    void channelRef.current?.track(presencePayload(next));
   }, []);
+  const shareEta = useCallback((eta: EtaShare | null) => updatePresence({ eta: eta ?? undefined }), [updatePresence]);
+
+  const etas = useMemo(() => {
+    const out: Record<string, EtaShare> = {};
+    for (const [userId, p] of Object.entries(presence)) if (p.eta) out[userId] = p.eta;
+    return out;
+  }, [presence]);
 
   const applyPin = useCallback(
     (pin: Pin) => setPinsById((prev) => ({ ...prev, [pin.id]: newerPin(prev[pin.id], pin) })),
@@ -174,9 +296,50 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     [pinsById],
   );
 
-  return { locations, pins, online, etas, shareEta, status, loadError, applyPin, forgetPin };
+  const applyReaction = useCallback(
+    (reaction: Reaction, on: boolean) =>
+      setReactionsByKey((prev) =>
+        on ? { ...prev, [reactionKey(reaction)]: reaction } : without(prev, reactionKey(reaction)),
+      ),
+    [],
+  );
+  // Only reactions on pins you can still see.
+  const reactions = useMemo(
+    () => Object.values(reactionsByKey).filter((r) => r.pin_id in pinsById),
+    [reactionsByKey, pinsById],
+  );
+
+  const reloadPolls = useCallback(() => reloadPollsRef.current(), []);
+
+  const applyMessage = useCallback((message: ChatMessage) => setMessages((prev) => mergeMessages(prev, [message])), []);
+  const forgetMessage = useCallback((id: string) => setMessages((prev) => prev.filter((m) => m.id !== id)), []);
+
+  return {
+    locations,
+    pins,
+    online,
+    presence,
+    etas,
+    shareEta,
+    updatePresence,
+    reactions,
+    reactionsAvailable,
+    applyReaction,
+    polls,
+    pollsAvailable,
+    pollsLoaded,
+    reloadPolls,
+    messages,
+    chatAvailable,
+    applyMessage,
+    forgetMessage,
+    status,
+    loadError,
+    applyPin,
+    forgetPin,
+  };
 }
 
-function presencePayload(eta: EtaShare | null) {
-  return eta ? { online_at: new Date().toISOString(), eta } : { online_at: new Date().toISOString() };
+function presencePayload(extras: PresenceExtras) {
+  return { online_at: new Date().toISOString(), ...extras };
 }

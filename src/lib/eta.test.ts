@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ETA_MAX_AGE_MS, etasFromPresence, freshEtas, secondsLeft, shouldResendEta, type EtaShare } from "./eta";
+import { ETA_MAX_AGE_MS, freshEtas, secondsLeft, shouldResendEta, type EtaShare } from "./eta";
 
 const base: EtaShare = { pinId: "p1", arriveAt: 1_000_000, remainingM: 2000, mode: "car", sentAt: 400_000 };
 
@@ -21,19 +21,6 @@ describe("shouldResendEta", () => {
     expect(shouldResendEta(base, { ...base, arriveAt: base.arriveAt - 45_000 })).toBe(true);
     expect(shouldResendEta(base, { ...base, pinId: "p2" })).toBe(true);
     expect(shouldResendEta(base, { ...base, mode: "walk" })).toBe(true);
-  });
-});
-
-describe("etasFromPresence", () => {
-  it("reads valid ETAs, ignores others, and keeps the newest per user", () => {
-    const newer = { ...base, pinId: "p2", sentAt: base.sentAt + 1 };
-    const result = etasFromPresence({
-      a: [{ online_at: "x", eta: base }, { online_at: "y", eta: newer }],
-      b: [{ online_at: "x" }],
-      c: [{ eta: { pinId: "p1", arriveAt: "soon" } }],
-      d: [null],
-    });
-    expect(result).toEqual({ a: newer });
   });
 });
 

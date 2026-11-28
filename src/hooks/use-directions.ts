@@ -90,7 +90,14 @@ export function useDirections(myLocation: LatLng | null) {
   const stops = useMemo(() => (state.status === "idle" ? [] : state.stops), [state]);
   const from = state.status === "ready" ? state.from : undefined;
 
-  const start = useCallback((next: DirectionsTarget) => void run(next, [], mode), [run, mode]);
+  /** Directions to `next`; pass `travelMode` to switch mode at the same time (e.g. joining a convoy). */
+  const start = useCallback(
+    (next: DirectionsTarget, travelMode?: TravelMode) => {
+      if (travelMode) setModeState(travelMode);
+      void run(next, [], travelMode ?? mode);
+    },
+    [run, mode],
+  );
 
   const setMode = useCallback(
     (next: TravelMode) => {

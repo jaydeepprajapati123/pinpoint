@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { useState } from "react";
 import { GuestBadge } from "@/components/account/guest-nudges";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -64,6 +65,7 @@ export function HomeActions() {
           <Button variant="link" size="sm" nativeButton={false} render={<Link href="/account" />}>
             Account
           </Button>
+          <ThemeToggle />
         </div>
       </div>
 

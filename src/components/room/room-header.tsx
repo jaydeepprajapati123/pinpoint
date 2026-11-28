@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, CircleUser, DoorOpen, EllipsisVertical, RefreshCw, Trash2, UserPlus } from "lucide-react";
+import { ArrowLeft, CircleUser, DoorOpen, EllipsisVertical, Lock, LockOpen, RefreshCw, Trash2, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -16,9 +16,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { copyToClipboard } from "@/lib/clipboard";
 import { formatRoomCode, roomPath } from "@/lib/room-code";
-import { closeRoom, leaveRoom, regenerateRoomCode } from "@/lib/rooms";
+import { friendlyError } from "@/lib/errors";
+import { closeRoom, leaveRoom, regenerateRoomCode, setRoomLocked } from "@/lib/rooms";
 import type { Room } from "@/lib/supabase/database.types";
 import { cn } from "@/lib/utils";
+import { ThemePicker } from "@/components/theme-toggle";
 import { ConfirmDialog } from "./confirm-dialog";
 import { InviteDialog } from "./invite-dialog";
 
@@ -70,7 +72,10 @@ export function RoomHeader({
 
       <div className="map-glass pointer-events-auto flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full pr-1.5 pl-4 md:max-w-[22rem] md:flex-none">
         <div className="min-w-0 flex-1 leading-tight">
-          <h1 className="truncate text-[15px] font-semibold tracking-tight">{room.name}</h1>
+          <h1 className="flex items-center gap-1 truncate text-[15px] font-semibold tracking-tight">
+            {room.is_locked && <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-label="Locked" />}
+            <span className="truncate">{room.name}</span>
+          </h1>
           <button
             type="button"
             onClick={() => copyToClipboard(room.code, "Code copied")}
@@ -106,6 +111,21 @@ export function RoomHeader({
         <DropdownMenuContent align="end" className="w-56">
           {isOwner && (
             <>
+              <DropdownMenuItem
+                onClick={() =>
+                  setRoomLocked(room.id, !room.is_locked)
+                    .then(() =>
+                      toast.success(
+                        room.is_locked
+                          ? "Room unlocked. People with the code can join."
+                          : "Room locked. No one new can join until you unlock it.",
+                      ),
+                    )
+                    .catch((err) => toast.error(friendlyError(err)))
+                }
+              >
+                {room.is_locked ? <LockOpen /> : <Lock />} {room.is_locked ? "Unlock room" : "Lock room"}
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setDialog("regenerate")}>
                 <RefreshCw /> New room code
               </DropdownMenuItem>
@@ -121,6 +141,13 @@ export function RoomHeader({
           <DropdownMenuItem onClick={() => setDialog("leave")}>
             <DoorOpen /> Leave room
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <div className="px-1 py-1">
+            <ThemePicker />
+          </div>
+          <p className="px-2 pt-1 pb-1.5 text-[11px] leading-snug text-muted-foreground">
+            Rooms close after 7 days with no activity.
+          </p>
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -129,6 +156,7 @@ export function RoomHeader({
         onOpenChange={closeDialog}
         roomName={room.name}
         code={room.code}
+        locked={room.is_locked === true}
       />
 
       <ConfirmDialog

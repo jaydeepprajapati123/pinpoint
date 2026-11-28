@@ -18,6 +18,8 @@ type RoomRow = {
   owner_id: string;
   created_at: string;
   last_active_at: string;
+  /** Added by 20261128000000_room_lock.sql; missing before that migration runs. */
+  is_locked?: boolean;
 };
 
 type RoomMemberRow = {
@@ -61,6 +63,40 @@ type PinRow = {
 type PinInsert = Pick<PinRow, "room_id" | "lat" | "lng" | "title"> &
   Partial<Pick<PinRow, "message" | "icon" | "color" | "visibility">>;
 type PinUpdate = Partial<Pick<PinRow, "lat" | "lng" | "title" | "message" | "icon" | "color" | "visibility">>;
+
+type MessageRow = {
+  id: string;
+  room_id: string;
+  user_id: string;
+  body: string;
+  created_at: string;
+};
+
+type PinReactionRow = {
+  pin_id: string;
+  room_id: string;
+  user_id: string;
+  emoji: string;
+  created_at: string;
+};
+
+type PollRow = {
+  id: string;
+  room_id: string;
+  owner_id: string;
+  question: string;
+  pin_ids: string[];
+  is_closed: boolean;
+  created_at: string;
+};
+
+type PollVoteRow = {
+  poll_id: string;
+  room_id: string;
+  user_id: string;
+  pin_id: string;
+  voted_at: string;
+};
 
 export type Database = {
   public: {
@@ -134,6 +170,38 @@ export type Database = {
           },
         ];
       };
+      polls: {
+        Row: PollRow;
+        Insert: Pick<PollRow, "room_id" | "question" | "pin_ids">;
+        Update: never;
+        Relationships: [];
+      };
+      poll_votes: {
+        Row: PollVoteRow;
+        Insert: Pick<PollVoteRow, "poll_id" | "pin_id">;
+        Update: Pick<PollVoteRow, "pin_id">;
+        Relationships: [];
+      };
+      pin_reactions: {
+        Row: PinReactionRow;
+        Insert: Pick<PinReactionRow, "pin_id" | "emoji">;
+        Update: never;
+        Relationships: [];
+      };
+      messages: {
+        Row: MessageRow;
+        Insert: Pick<MessageRow, "room_id" | "body">;
+        Update: never;
+        Relationships: [
+          {
+            foreignKeyName: "messages_room_id_user_id_fkey";
+            columns: ["room_id", "user_id"];
+            isOneToOne: false;
+            referencedRelation: "room_members";
+            referencedColumns: ["room_id", "user_id"];
+          },
+        ];
+      };
     };
     Views: { [_ in never]: never };
     Functions: {
@@ -142,6 +210,8 @@ export type Database = {
       join_room: { Args: { p_code: string }; Returns: Json };
       leave_room: { Args: { p_room_id: string }; Returns: undefined };
       regenerate_room_code: { Args: { p_room_id: string }; Returns: string };
+      set_room_locked: { Args: { p_room_id: string; p_locked: boolean }; Returns: undefined };
+      set_poll_closed: { Args: { p_poll_id: string; p_closed: boolean }; Returns: undefined };
       is_room_member: { Args: { p_room_id: string }; Returns: boolean };
       shares_room_with: { Args: { p_user_id: string }; Returns: boolean };
       consume_rate_limit: { Args: { p_bucket: string; p_window_seconds: number }; Returns: number };

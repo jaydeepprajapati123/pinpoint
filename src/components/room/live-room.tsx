@@ -10,7 +10,9 @@ import { DirectionsPanel, DirectionsPeek } from "@/components/directions/directi
 import { NAV_FOOTER_HEIGHT, NavigationOverlay } from "@/components/navigation/navigation-overlay";
 import { useNavigation } from "@/hooks/use-navigation";
 import { useArrivalAlerts } from "@/hooks/use-arrival-alerts";
+import { useBattery } from "@/hooks/use-battery";
 import { StopFinder } from "@/components/directions/stop-finder";
+import { WeatherAlongRoute } from "@/components/directions/weather-along-route";
 import { RoomMap, type MapFocus, type MapPerson, type MapPin } from "@/components/map/room-map-loader";
 import type { MapInsets } from "@/components/map/room-map";
 import { roomPath } from "@/lib/room-code";
@@ -22,10 +24,16 @@ import { useStopFinder } from "@/hooks/use-stop-finder";
 import { useLocationSharing } from "@/hooks/use-location-sharing";
 import { useNow } from "@/hooks/use-now";
 import { useRoomChannel } from "@/hooks/use-room-channel";
+import { deleteMessage, sendMessage } from "@/lib/chat";
+import { stragglers } from "@/lib/convoy";
+import { addReaction, removeReaction, summarizeReactions } from "@/lib/reactions";
 import { freshEtas, shouldResendEta, type EtaShare } from "@/lib/eta";
+import { loadApproximate, saveApproximate } from "@/lib/geo/approximate";
+import { loadShareTimer, saveShareTimer, shareTimerExpired, type ShareTimer } from "@/lib/share-timer";
 import { friendlyError } from "@/lib/errors";
 import { freshness } from "@/lib/geo/freshness";
-import { geolocationErrorMessage } from "@/lib/geo/geolocation";
+import { geolocationErrorMessage, getCurrentPosition, isGeolocationError } from "@/lib/geo/geolocation";
+import type { ConvoyLead, SosAlert } from "@/lib/presence";
 import { setSharing, type MemberLocation } from "@/lib/locations";
 import { createPin, deletePin, PIN_TITLE_MAX, updatePin, type Pin } from "@/lib/pins";
 import { MAX_VIA } from "@/lib/routing/types";
@@ -36,9 +44,14 @@ import type { Room } from "@/lib/supabase/database.types";
 import { cn } from "@/lib/utils";
 import { BottomSheet, useIsDesktop, type SheetSnap } from "./bottom-sheet";
 import { ConfirmDialog } from "./confirm-dialog";
+import { ChatButton, ChatPanel } from "./chat-panel";
+import { ConvoyInvites, ConvoyLeadToggle, type ConvoyInvite } from "./convoy";
+import { MeetingPoint } from "./meeting-point";
+import { PollsSection } from "./polls-section";
 import { MemberList } from "./member-list";
 import { RoomHeader } from "./room-header";
 import { ShareToggle } from "./share-toggle";
+import { MySosBanner, SosAlerts, SosButton, type ActiveSos } from "./sos";
 
 const FALLBACK_COLOR = "#64748b";
 
@@ -59,6 +72,7 @@ export function LiveRoom({
   const isGuest = auth.status === "ready" && auth.account?.isGuest === true;
   const sharing = members.find((m) => m.user_id === currentUserId)?.is_sharing ?? false;
   const live = useRoomChannel(room.id, currentUserId);
+  const { updatePresence } = live;
   const now = useNow(1000);
   const [focus, setFocus] = useState<MapFocus>(null);
   const [placing, setPlacing] = useState(false);
@@ -70,9 +84,23 @@ export function LiveRoom({
   const [sheetHeight, setSheetHeight] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
 
+  // Approximate mode: positions are blurred to a ~500 m grid on this device before they're sent.
+  const [approximate, setApproximate] = useState(() =>
+    typeof window === "undefined" ? false : loadApproximate(room.id),
+  );
+  const changeApproximate = useCallback(
+    (on: boolean) => {
+      setApproximate(on);
+      saveApproximate(room.id, on);
+      toast(on ? "The room now sees only a ~500 m area around you." : "The room now sees your exact position.");
+    },
+    [room.id],
+  );
+
   const { fix, error: locationError } = useLocationSharing({
     roomId: room.id,
     enabled: sharing,
+    approximate,
     onPermissionDenied: () => {
       toast.error(geolocationErrorMessage({ code: 1 }));
       setSharing(room.id, currentUserId, false)
@@ -97,6 +125,32 @@ export function LiveRoom({
     return { ...live.locations, [currentUserId]: mine };
   }, [live.locations, fix, currentUserId]);
 
+  // Someone's SOS shows where they are even if they aren't sharing, unless their live position is newer.
+  const sosAlerts = useMemo<ActiveSos[]>(
+    () =>
+      members.flatMap((m) => {
+        const sos = m.user_id === currentUserId ? undefined : live.presence[m.user_id]?.sos;
+        return sos ? [{ userId: m.user_id, name: m.profile?.display_name ?? "Someone", sos }] : [];
+      }),
+    [members, live.presence, currentUserId],
+  );
+  const sosUsers = useMemo(() => new Set(sosAlerts.map((a) => a.userId)), [sosAlerts]);
+  const sosLocations = useMemo(() => {
+    const out: Record<string, MemberLocation> = {};
+    for (const { userId, sos } of sosAlerts) {
+      out[userId] = {
+        userId,
+        lat: sos.lat,
+        lng: sos.lng,
+        accuracy: sos.accuracy,
+        heading: null,
+        speed: null,
+        updatedAt: sos.at,
+      };
+    }
+    return out;
+  }, [sosAlerts]);
+
   // A live position from someone the member list says isn't sharing means we missed their
   // "sharing on" change (e.g. during a reconnect). Reload the members once to catch up.
   const missedSharingChange = members.some(
@@ -109,7 +163,9 @@ export function LiveRoom({
   const people = useMemo<MapPerson[]>(
     () =>
       members.flatMap((m) => {
-        const location = m.is_sharing ? locations[m.user_id] : undefined;
+        const shared = m.is_sharing ? locations[m.user_id] : undefined;
+        const sos = sosLocations[m.user_id];
+        const location = sos && (!shared || sos.updatedAt > shared.updatedAt) ? sos : shared;
         if (!location) return [];
         return [
           {
@@ -121,7 +177,7 @@ export function LiveRoom({
           },
         ];
       }),
-    [members, locations, currentUserId],
+    [members, locations, sosLocations, currentUserId],
   );
 
   const authorName = useCallback(
@@ -152,6 +208,11 @@ export function LiveRoom({
     [etas, live.pins],
   );
 
+  const reactionsByPin = useMemo(
+    () => summarizeReactions(live.reactions, currentUserId, authorName),
+    [live.reactions, currentUserId, authorName],
+  );
+
   const mapPins = useMemo<MapPin[]>(
     () =>
       live.pins.map((pin) => {
@@ -174,9 +235,10 @@ export function LiveRoom({
           isMine,
           canDelete: isMine || (isOwner && pin.visibility === "room"),
           onTheWay,
+          reactions: live.reactionsAvailable ? (reactionsByPin.get(pin.id) ?? []) : undefined,
         };
       }),
-    [live.pins, authorName, currentUserId, isOwner, etas, members],
+    [live.pins, authorName, currentUserId, isOwner, etas, members, live.reactionsAvailable, reactionsByPin],
   );
 
   // "Aarav arrived at Café": other members with a current position, against every pin you can see.
@@ -288,7 +350,7 @@ export function LiveRoom({
 
   // Share your ETA while navigating to a shared pin, if you're also sharing your location.
   const etaPinId =
-    navActive && navRoute && sharing && live.pins.some((p) => p.id === navRoute.target.pinId && p.visibility === "room")
+    navActive && navRoute && sharing && !approximate && live.pins.some((p) => p.id === navRoute.target.pinId && p.visibility === "room")
       ? navRoute.target.pinId
       : null;
   const navProgress = nav.view.status === "active" ? nav.view.progress : null;
@@ -310,6 +372,244 @@ export function LiveRoom({
     sentEta.current = next;
     shareEta(next);
   }, [etaPinId, navProgress, directions.mode, shareEta]);
+
+  // Convoy: lead the room to the pin you're navigating to. Published only while your ETA is shared.
+  const [leadConvoy, setLeadConvoy] = useState(false);
+  if (leadConvoy && directions.state.status === "idle") setLeadConvoy(false);
+  const convoyStartedAt = useRef(0);
+  const convoyKey = leadConvoy && etaPinId ? `${etaPinId}|${directions.mode}` : null;
+  useEffect(() => {
+    if (!convoyKey) {
+      convoyStartedAt.current = 0;
+      updatePresence({ convoy: undefined });
+      return;
+    }
+    if (!convoyStartedAt.current) convoyStartedAt.current = Date.now();
+    const [pinId, mode] = convoyKey.split("|") as [string, ConvoyLead["mode"]];
+    updatePresence({ convoy: { pinId, mode, startedAt: convoyStartedAt.current } });
+  }, [convoyKey, updatePresence]);
+
+  // As leader: warn when someone heading to the same pin falls 5+ min behind (at most every 5 min each).
+  const behindAlerted = useRef(new Map<string, number>());
+  useEffect(() => {
+    if (!convoyKey || !sentEta.current) return;
+    const at = Date.now();
+    for (const { userId, lagS } of stragglers(currentUserId, { ...etas, [currentUserId]: sentEta.current })) {
+      if (at - (behindAlerted.current.get(userId) ?? 0) < 5 * 60_000) continue;
+      behindAlerted.current.set(userId, at);
+      toast.warning(`${authorName(userId)} is falling behind (about ${Math.round(lagS / 60)} min)`);
+    }
+  }, [convoyKey, etas, currentUserId, authorName]);
+
+  // Invitations to other members' convoys, unless you're already heading there or dismissed them.
+  const [dismissedConvoys, setDismissedConvoys] = useState<ReadonlySet<string>>(new Set());
+  const convoyInvites = useMemo<ConvoyInvite[]>(
+    () =>
+      members.flatMap((m) => {
+        if (m.user_id === currentUserId) return [];
+        const convoy = live.presence[m.user_id]?.convoy;
+        const pin = convoy && live.pins.find((p) => p.id === convoy.pinId);
+        if (!convoy || !pin || directionsPinId === pin.id) return [];
+        if (dismissedConvoys.has(`${m.user_id}:${convoy.startedAt}`)) return [];
+        return [{ userId: m.user_id, leaderName: m.profile?.display_name ?? "Someone", pinTitle: pin.title }];
+      }),
+    [members, live.presence, live.pins, currentUserId, directionsPinId, dismissedConvoys],
+  );
+  const joinConvoy = (leaderId: string) => {
+    const convoy = live.presence[leaderId]?.convoy;
+    const pin = convoy && live.pins.find((p) => p.id === convoy.pinId);
+    if (!convoy || !pin) return;
+    directions.start({ pinId: pin.id, title: pin.title, lat: pin.lat, lng: pin.lng }, convoy.mode);
+    setSnap("peek");
+    toast(
+      sharing
+        ? `Joined ${authorName(leaderId)}'s convoy. Press Start to navigate; they'll see your ETA.`
+        : `Joined ${authorName(leaderId)}'s convoy. Share your location so they can see your ETA.`,
+    );
+  };
+
+  // Timed sharing: turn sharing off when the chosen time runs out, or on arrival.
+  const [shareTimer, setShareTimer] = useState<ShareTimer>(() =>
+    typeof window === "undefined" ? null : loadShareTimer(room.id),
+  );
+  const changeShareTimer = useCallback(
+    (timer: ShareTimer) => {
+      setShareTimer(timer);
+      saveShareTimer(room.id, timer);
+      if (timer?.kind === "for") toast(`Sharing will stop in ${timer.label}.`);
+      else if (timer?.kind === "arrive") toast("Sharing will stop when navigation says you've arrived.");
+    },
+    [room.id],
+  );
+  const stoppingShare = useRef(false);
+  const stopTimedSharing = useCallback(
+    (message: string) => {
+      if (stoppingShare.current) return;
+      stoppingShare.current = true;
+      setShareTimer(null);
+      saveShareTimer(room.id, null);
+      setSharing(room.id, currentUserId, false)
+        .then(refresh)
+        .then(() => toast.success(message))
+        .catch((err) => toast.error(friendlyError(err)))
+        .finally(() => {
+          stoppingShare.current = false;
+        });
+    },
+    [room.id, currentUserId, refresh],
+  );
+  // A timer only applies while sharing; the switch resets it whenever sharing is turned on or off.
+  const activeTimer = sharing ? shareTimer : null;
+  const timerExpired = shareTimerExpired(activeTimer, now);
+  const arrivedWithTimer = activeTimer?.kind === "arrive" && nav.view.status === "arrived";
+  useEffect(() => {
+    if (timerExpired) stopTimedSharing("Your timed sharing ended, so location sharing is off.");
+    else if (arrivedWithTimer) stopTimedSharing("You've arrived, so location sharing is off.");
+  }, [timerExpired, arrivedWithTimer, stopTimedSharing]);
+
+  // SOS: your exact position goes into presence until you say you're safe; refreshed every 30 s.
+  const [mySos, setMySos] = useState<SosAlert | null>(null);
+  const sendSos = async () => {
+    try {
+      const { coords } = await getCurrentPosition();
+      const sos: SosAlert = {
+        at: Date.now(),
+        lat: coords.latitude,
+        lng: coords.longitude,
+        accuracy: Number.isFinite(coords.accuracy) ? coords.accuracy : null,
+      };
+      setMySos(sos);
+      updatePresence({ sos });
+      vibrate(200);
+      toast.success("SOS sent. Everyone in the room with it open can see where you are.");
+    } catch (err) {
+      toast.error(isGeolocationError(err) ? geolocationErrorMessage(err) : friendlyError(err));
+    }
+  };
+  const cancelSos = () => {
+    setMySos(null);
+    updatePresence({ sos: undefined });
+    toast("SOS cancelled. The room was told you're safe.");
+  };
+  const sosActive = mySos !== null;
+  useEffect(() => {
+    if (!sosActive) return;
+    const id = window.setInterval(() => {
+      getCurrentPosition()
+        .then(({ coords }) => {
+          const sos: SosAlert = {
+            at: Date.now(),
+            lat: coords.latitude,
+            lng: coords.longitude,
+            accuracy: Number.isFinite(coords.accuracy) ? coords.accuracy : null,
+          };
+          setMySos(sos);
+          updatePresence({ sos });
+        })
+        .catch(() => {});
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, [sosActive, updatePresence]);
+
+  // Battery level rides along in presence while you share your location (where the browser tells us).
+  const battery = useBattery(sharing);
+  useEffect(() => {
+    updatePresence({ battery: battery ?? undefined });
+  }, [battery, updatePresence]);
+  useEffect(() => {
+    updatePresence({ approximate: sharing && approximate ? true : undefined });
+  }, [sharing, approximate, updatePresence]);
+  const approxUsers = useMemo(
+    () =>
+      new Set(
+        Object.entries(live.presence)
+          .filter(([, p]) => p.approximate)
+          .map(([userId]) => userId)
+          .concat(sharing && approximate ? [currentUserId] : []),
+      ),
+    [live.presence, sharing, approximate, currentUserId],
+  );
+  const batteries = useMemo(() => {
+    const out: Record<string, { level: number; charging: boolean }> = {};
+    for (const [userId, p] of Object.entries(live.presence)) if (p.battery) out[userId] = p.battery;
+    if (battery) out[currentUserId] = battery;
+    return out;
+  }, [live.presence, battery, currentUserId]);
+
+  // Alert loudly the first time each SOS shows up, and say so when it's withdrawn.
+  const seenSos = useRef(new Map<string, string>());
+  useEffect(() => {
+    const current = new Map(sosAlerts.map((a) => [a.userId, a.name]));
+    for (const { userId, name } of sosAlerts) {
+      if (seenSos.current.has(userId)) continue;
+      toast.error(`${name} sent an SOS`, {
+        description: "Their location is on the map.",
+        duration: 20_000,
+        action: { label: "Show", onClick: () => setFocus({ kind: "member", id: userId, nonce: Date.now() }) },
+      });
+      vibrate([300, 150, 300, 150, 300]);
+    }
+    for (const [userId, name] of seenSos.current) {
+      if (!current.has(userId)) toast.success(`${name} is no longer sending an SOS`);
+    }
+    seenSos.current = current;
+  }, [sosAlerts]);
+
+  // Chat: unread count while closed, and a toast for each new message from someone else.
+  const [chatOpen, setChatOpen] = useState(false);
+  const [seenMessageId, setSeenMessageId] = useState<string | null>(null);
+  const [historySeen, setHistorySeen] = useState(false);
+  const lastMessage = live.messages.at(-1);
+  // The first messages to arrive are history from before you opened the room: count them as read.
+  if (!historySeen && lastMessage) {
+    setHistorySeen(true);
+    setSeenMessageId(lastMessage.id);
+  }
+  if (chatOpen && lastMessage && lastMessage.id !== seenMessageId) setSeenMessageId(lastMessage.id);
+  const unread = useMemo(() => {
+    if (chatOpen) return 0;
+    const seenAt = live.messages.findIndex((m) => m.id === seenMessageId);
+    return live.messages.slice(seenAt + 1).filter((m) => m.user_id !== currentUserId).length;
+  }, [chatOpen, live.messages, seenMessageId, currentUserId]);
+  const toastedMessages = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    // The first batch is history: remember it without announcing.
+    if (toastedMessages.current === null) {
+      if (live.messages.length === 0) return;
+      toastedMessages.current = new Set(live.messages.map((m) => m.id));
+      return;
+    }
+    for (const m of live.messages) {
+      if (toastedMessages.current.has(m.id)) continue;
+      toastedMessages.current.add(m.id);
+      if (m.user_id === currentUserId || chatOpen) continue;
+      toast(`${authorName(m.user_id)}: ${m.body.length > 80 ? `${m.body.slice(0, 80)}…` : m.body}`, {
+        action: { label: "Open", onClick: () => setChatOpen(true) },
+      });
+    }
+  }, [live.messages, currentUserId, chatOpen, authorName]);
+  // Announce polls other people start while you're here.
+  const knownPolls = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!live.pollsLoaded) return;
+    if (knownPolls.current === null) {
+      knownPolls.current = new Set(live.polls.map((p) => p.id));
+      return;
+    }
+    for (const p of live.polls) {
+      if (knownPolls.current.has(p.id)) continue;
+      knownPolls.current.add(p.id);
+      if (p.owner_id !== currentUserId) toast(`${authorName(p.owner_id)} started a poll: ${p.question}`);
+    }
+  }, [live.polls, live.pollsLoaded, currentUserId, authorName]);
+
+  const chatAuthor = useCallback(
+    (userId: string) => {
+      const m = members.find((x) => x.user_id === userId);
+      return { name: m?.profile?.display_name ?? "Former member", color: m?.profile?.avatar_color ?? FALLBACK_COLOR };
+    },
+    [members],
+  );
 
   const startNavigation = () => {
     setPlacing(false);
@@ -361,6 +661,11 @@ export function LiveRoom({
             userId={currentUserId}
             sharing={sharing}
             locationError={locationError}
+            timer={activeTimer}
+            now={now}
+            onTimerChange={changeShareTimer}
+            approximate={approximate}
+            onApproximateChange={changeApproximate}
             onChanged={refresh}
           />
         }
@@ -395,6 +700,30 @@ export function LiveRoom({
               onStart={startNavigation}
             >
               {ready && (
+                <ConvoyLeadToggle
+                  available={live.pins.some((p) => p.id === ready.target.pinId && p.visibility === "room") && sharing && !approximate}
+                  reason={
+                    !live.pins.some((p) => p.id === ready.target.pinId && p.visibility === "room")
+                      ? "Only for pins shared with the room."
+                      : !sharing
+                        ? "Turn on location sharing to lead a convoy."
+                        : "Switch to exact location sharing to lead a convoy."
+                  }
+                  leading={leadConvoy}
+                  onToggle={(on) => {
+                    setLeadConvoy(on);
+                    if (on) toast("The room will be invited when you start navigating.");
+                  }}
+                />
+              )}
+              {ready && (
+                <WeatherAlongRoute
+                  coordinates={ready.route.coordinates}
+                  durationS={ready.route.durationS}
+                  nonce={ready.nonce}
+                />
+              )}
+              {ready && (
                 <StopFinder
                   state={finder.state}
                   at={finder.at}
@@ -423,12 +752,56 @@ export function LiveRoom({
             locations={locations}
             online={live.online}
             headingTo={headingTo}
+            sosUsers={sosUsers}
+            batteries={batteries}
+            approxUsers={approxUsers}
             now={now}
             onFocus={(userId) => {
               setFocus({ kind: "member", id: userId, nonce: Date.now() });
               if (!isDesktop) setSnap("half");
             }}
           />
+          {directions.state.status === "idle" && people.length >= 2 && (
+            <MeetingPoint
+              people={people.map((p) => ({ userId: p.userId, name: p.isMe ? "you" : p.name, lat: p.location.lat, lng: p.location.lng }))}
+              onPin={async (place, category) => {
+                try {
+                  const pin = await createPin(
+                    room.id,
+                    { lat: place.lat, lng: place.lng },
+                    {
+                      title: place.name.slice(0, PIN_TITLE_MAX),
+                      message: "Meeting point: about the same distance for everyone.",
+                      icon: category === "coffee" ? "coffee" : "food",
+                      color: "#14b8a6",
+                      visibility: "room",
+                    },
+                  );
+                  live.applyPin(pin);
+                  setFocus({ kind: "pin", id: pin.id, nonce: Date.now() });
+                  if (!isDesktop) setSnap("half");
+                  toast.success(`Pinned ${pin.title} for everyone.`);
+                } catch (err) {
+                  toast.error(friendlyError(err));
+                }
+              }}
+            />
+          )}
+          {live.pollsAvailable && (
+            <PollsSection
+              roomId={room.id}
+              polls={live.polls}
+              pins={live.pins}
+              currentUserId={currentUserId}
+              isOwner={isOwner}
+              nameOf={authorName}
+              onChanged={live.reloadPolls}
+              onFocusPin={(pinId) => {
+                setFocus({ kind: "pin", id: pinId, nonce: Date.now() });
+                if (!isDesktop) setSnap("half");
+              }}
+            />
+          )}
           <PinList
             pins={live.pins}
             currentUserId={currentUserId}
@@ -454,6 +827,14 @@ export function LiveRoom({
           onEditPin={(pin) => setPinDialog({ mode: "edit", pin })}
           onDeletePin={setDeleting}
           onDirections={startDirections}
+          onReact={(pin, emoji, on) => {
+            const reaction = { pin_id: pin.id, user_id: currentUserId, emoji };
+            live.applyReaction(reaction, on);
+            (on ? addReaction(pin.id, emoji) : removeReaction(pin.id, currentUserId, emoji)).catch((err) => {
+              live.applyReaction(reaction, !on);
+              toast.error(friendlyError(err));
+            });
+          }}
           route={ready ? { coordinates: ready.route.coordinates, nonce: ready.nonce } : null}
           suggestions={
             finder.state.status === "ready"
@@ -498,6 +879,49 @@ export function LiveRoom({
         avatars={<AvatarStack members={members} />}
       />
 
+      {(sosAlerts.length > 0 || mySos) && (
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-x-0 z-30 flex flex-col items-center gap-1.5 px-3 md:items-start md:pl-[calc(432px+0.5rem)] md:pr-20",
+            navActive ? "top-[calc(max(0.75rem,env(safe-area-inset-top))+8.5rem)]" : "top-[calc(max(0.75rem,env(safe-area-inset-top))+3.5rem)]",
+          )}
+        >
+          {mySos && <MySosBanner sos={mySos} now={now} onCancel={cancelSos} />}
+          <SosAlerts
+            alerts={sosAlerts}
+            me={myPosition}
+            now={now}
+            onShow={(userId) => {
+              setFocus({ kind: "member", id: userId, nonce: Date.now() });
+              if (!isDesktop) setSnap("peek");
+            }}
+          />
+        </div>
+      )}
+
+      {!navActive && (
+        <div className="pointer-events-none absolute right-3 bottom-[calc(var(--map-bottom)+11rem)] z-20 flex flex-col items-end gap-2 md:bottom-44">
+          {!chatOpen && <ChatButton unread={unread} onClick={() => setChatOpen(true)} />}
+          {!mySos && <SosButton onSend={sendSos} />}
+        </div>
+      )}
+
+      {chatOpen && !navActive && (
+        <ChatPanel
+          messages={live.messages}
+          authorOf={chatAuthor}
+          currentUserId={currentUserId}
+          isOwner={isOwner}
+          available={live.chatAvailable}
+          onSend={async (body) => live.applyMessage(await sendMessage(room.id, body))}
+          onDelete={async (id) => {
+            await deleteMessage(id);
+            live.forgetMessage(id);
+          }}
+          onClose={() => setChatOpen(false)}
+        />
+      )}
+
       {!navActive && (
         <div className="pointer-events-none absolute inset-x-0 top-[calc(max(0.75rem,env(safe-area-inset-top))+3.5rem)] z-20 flex flex-col items-center gap-2 px-3 md:items-start md:pl-[calc(432px+0.5rem)]">
           {placing && (
@@ -515,6 +939,14 @@ export function LiveRoom({
               </Button>
             </div>
           )}
+          <ConvoyInvites
+            invites={convoyInvites}
+            onJoin={joinConvoy}
+            onDismiss={(userId) => {
+              const startedAt = live.presence[userId]?.convoy?.startedAt;
+              setDismissedConvoys((prev) => new Set(prev).add(`${userId}:${startedAt}`));
+            }}
+          />
           {live.loadError && <Overlay tone="warning">{live.loadError}</Overlay>}
           {live.status === "offline" && (
             <Overlay>
@@ -677,4 +1109,10 @@ function Overlay({ children, tone }: { children: ReactNode; tone?: "warning" }) 
       {children}
     </p>
   );
+}
+
+/** Vibrates where allowed; browsers block it until the page has been tapped, so check first. */
+function vibrate(pattern: number | number[]) {
+  if (typeof navigator === "undefined" || !navigator.userActivation?.hasBeenActive) return;
+  navigator.vibrate?.(pattern);
 }

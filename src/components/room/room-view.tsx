@@ -20,6 +20,7 @@ type JoinState =
   | { status: "ok"; roomId: string }
   | { status: "not_found" }
   | { status: "rate_limited" }
+  | { status: "locked" }
   | { status: "error"; message: string };
 
 export function RoomView({ code: rawCode }: { code: string }) {
@@ -87,6 +88,12 @@ export function RoomView({ code: rawCode }: { code: string }) {
       return (
         <Message title="Too many tries">
           You&apos;ve entered several wrong codes. Wait about 10 minutes, then try again.
+        </Message>
+      );
+    case "locked":
+      return (
+        <Message title="This room is locked">
+          The owner isn&apos;t letting new people join right now. Ask them to unlock it, then open the link again.
         </Message>
       );
     case "error":

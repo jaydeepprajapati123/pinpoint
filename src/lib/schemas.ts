@@ -36,6 +36,7 @@ export const joinRoomResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("ok"), room_id: z.string(), code: z.string() }),
   z.object({ status: z.literal("not_found") }),
   z.object({ status: z.literal("rate_limited") }),
+  z.object({ status: z.literal("locked") }),
 ]);
 
 export type JoinRoomResult = z.infer<typeof joinRoomResultSchema>;
