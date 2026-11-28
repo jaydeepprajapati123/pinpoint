@@ -15,6 +15,7 @@ import { friendlyError } from "@/lib/errors";
 import { fetchMyRooms } from "@/lib/rooms";
 import { emailSchema, firstError } from "@/lib/schemas";
 import { Notice } from "./auth-shell";
+import { GOOGLE_AUTH_ENABLED, GoogleButton } from "./google-button";
 
 export function SignInPanel() {
   const auth = useAuth();
@@ -100,6 +101,14 @@ export function SignInPanel() {
               Save this guest account instead
             </Link>
           </Notice>
+        )}
+        {GOOGLE_AUTH_ENABLED && (
+          <>
+            <GoogleButton mode="sign-in" next={next} />
+            <p className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+              or with email
+            </p>
+          </>
         )}
         <form onSubmit={onSubmit} className="grid gap-3" noValidate>
           <div className="grid gap-1.5">

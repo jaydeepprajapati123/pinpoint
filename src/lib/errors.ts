@@ -52,6 +52,15 @@ export function friendlyError(error: unknown): string {
   if (code === "session_not_found" || /auth session missing/i.test(message)) {
     return "Your session has ended. Request a new link and try again.";
   }
+  if (/manual linking is disabled/i.test(message)) {
+    return "Saving a guest account with Google needs manual identity linking. Enable it under Authentication → Sign In / Providers in Supabase.";
+  }
+  if (/identity is already linked|identity_already_exists/i.test(message)) {
+    return "That Google account already belongs to another Pinpoint account. Sign in with it instead.";
+  }
+  if (/unsupported provider|provider is not enabled/i.test(message) && /google/i.test(message)) {
+    return "Google sign-in isn't set up in Supabase yet. Enable the Google provider under Authentication → Sign In / Providers.";
+  }
   if (/email signups are disabled|email logins are disabled|provider is not enabled/i.test(message)) {
     return "Email sign-in is turned off in Supabase. Enable the Email provider under Authentication → Sign In / Providers.";
   }

@@ -13,6 +13,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { safeNextPath } from "@/lib/auth-redirect";
 import { friendlyError } from "@/lib/errors";
 import { EmailForm } from "./email-form";
+import { GOOGLE_AUTH_ENABLED, GoogleButton } from "./google-button";
 import { Notice } from "./auth-shell";
 import { PasswordForm } from "./password-form";
 
@@ -159,7 +160,15 @@ function GuestAccount({ account, name }: { account: Account; name: string | null
               anywhere.
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="grid gap-4">
+            {GOOGLE_AUTH_ENABLED && (
+              <>
+                <GoogleButton mode="link" next="/account" />
+                <p className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+                  or with email
+                </p>
+              </>
+            )}
             <EmailForm
               submitLabel="Send confirmation link"
               pendingLabel="Sending…"

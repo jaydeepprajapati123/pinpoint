@@ -70,6 +70,16 @@ Stop suggestions use OpenStreetMap data from the public [Nominatim](https://nomi
 
 The map uses [OpenFreeMap](https://openfreemap.org) tiles (free, no key). To use another MapLibre style, set `NEXT_PUBLIC_MAP_STYLE_URL` in `.env.local`.
 
+### Optional: Continue with Google
+
+The sign-in page and the guest "Save your account" card can offer Google. It stays hidden until you set it up:
+
+1. In Google Cloud, create an OAuth client (type *Web application*) with the redirect URI Supabase shows you.
+2. In Supabase → Authentication → Sign In / Providers, enable **Google** with that client's ID and secret.
+3. To let guests keep their rooms when they save with Google, also enable **Manual linking** there.
+4. Make sure your site's `/auth/confirm` URL is allowed under Authentication → URL Configuration (it already is if email links work).
+5. Set `NEXT_PUBLIC_GOOGLE_AUTH=1` (locally in `.env.local`, and in Vercel's environment variables) and redeploy.
+
 ### Optional: clean up inactive guests
 
 Guests who haven't been active for 30 days can be deleted. Rooms they own pass to another member first (or are deleted if they were alone). Saved accounts are never touched. With `pg_cron` enabled:
