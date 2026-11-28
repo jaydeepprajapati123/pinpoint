@@ -23,6 +23,7 @@ import { useLocationSharing } from "@/hooks/use-location-sharing";
 import { useNow } from "@/hooks/use-now";
 import { useRoomChannel } from "@/hooks/use-room-channel";
 import { freshEtas, shouldResendEta, type EtaShare } from "@/lib/eta";
+import { loadShareTimer, saveShareTimer, shareTimerExpired, type ShareTimer } from "@/lib/share-timer";
 import { friendlyError } from "@/lib/errors";
 import { freshness } from "@/lib/geo/freshness";
 import { geolocationErrorMessage } from "@/lib/geo/geolocation";
@@ -311,6 +312,45 @@ export function LiveRoom({
     shareEta(next);
   }, [etaPinId, navProgress, directions.mode, shareEta]);
 
+  // Timed sharing: turn sharing off when the chosen time runs out, or on arrival.
+  const [shareTimer, setShareTimer] = useState<ShareTimer>(() =>
+    typeof window === "undefined" ? null : loadShareTimer(room.id),
+  );
+  const changeShareTimer = useCallback(
+    (timer: ShareTimer) => {
+      setShareTimer(timer);
+      saveShareTimer(room.id, timer);
+      if (timer?.kind === "for") toast(`Sharing will stop in ${timer.label}.`);
+      else if (timer?.kind === "arrive") toast("Sharing will stop when navigation says you've arrived.");
+    },
+    [room.id],
+  );
+  const stoppingShare = useRef(false);
+  const stopTimedSharing = useCallback(
+    (message: string) => {
+      if (stoppingShare.current) return;
+      stoppingShare.current = true;
+      setShareTimer(null);
+      saveShareTimer(room.id, null);
+      setSharing(room.id, currentUserId, false)
+        .then(refresh)
+        .then(() => toast.success(message))
+        .catch((err) => toast.error(friendlyError(err)))
+        .finally(() => {
+          stoppingShare.current = false;
+        });
+    },
+    [room.id, currentUserId, refresh],
+  );
+  // A timer only applies while sharing; the switch resets it whenever sharing is turned on or off.
+  const activeTimer = sharing ? shareTimer : null;
+  const timerExpired = shareTimerExpired(activeTimer, now);
+  const arrivedWithTimer = activeTimer?.kind === "arrive" && nav.view.status === "arrived";
+  useEffect(() => {
+    if (timerExpired) stopTimedSharing("Your timed sharing ended, so location sharing is off.");
+    else if (arrivedWithTimer) stopTimedSharing("You've arrived, so location sharing is off.");
+  }, [timerExpired, arrivedWithTimer, stopTimedSharing]);
+
   const startNavigation = () => {
     setPlacing(false);
     setFollowing(true);
@@ -361,6 +401,9 @@ export function LiveRoom({
             userId={currentUserId}
             sharing={sharing}
             locationError={locationError}
+            timer={activeTimer}
+            now={now}
+            onTimerChange={changeShareTimer}
             onChanged={refresh}
           />
         }
