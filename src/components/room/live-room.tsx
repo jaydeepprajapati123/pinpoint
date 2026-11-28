@@ -10,6 +10,7 @@ import { DirectionsPanel, DirectionsPeek } from "@/components/directions/directi
 import { NAV_FOOTER_HEIGHT, NavigationOverlay } from "@/components/navigation/navigation-overlay";
 import { useNavigation } from "@/hooks/use-navigation";
 import { useArrivalAlerts } from "@/hooks/use-arrival-alerts";
+import { useBattery } from "@/hooks/use-battery";
 import { StopFinder } from "@/components/directions/stop-finder";
 import { RoomMap, type MapFocus, type MapPerson, type MapPin } from "@/components/map/room-map-loader";
 import type { MapInsets } from "@/components/map/room-map";
@@ -426,6 +427,18 @@ export function LiveRoom({
     return () => window.clearInterval(id);
   }, [sosActive, updatePresence]);
 
+  // Battery level rides along in presence while you share your location (where the browser tells us).
+  const battery = useBattery(sharing);
+  useEffect(() => {
+    updatePresence({ battery: battery ?? undefined });
+  }, [battery, updatePresence]);
+  const batteries = useMemo(() => {
+    const out: Record<string, { level: number; charging: boolean }> = {};
+    for (const [userId, p] of Object.entries(live.presence)) if (p.battery) out[userId] = p.battery;
+    if (battery) out[currentUserId] = battery;
+    return out;
+  }, [live.presence, battery, currentUserId]);
+
   // Alert loudly the first time each SOS shows up, and say so when it's withdrawn.
   const seenSos = useRef(new Map<string, string>());
   useEffect(() => {
@@ -561,6 +574,7 @@ export function LiveRoom({
             online={live.online}
             headingTo={headingTo}
             sosUsers={sosUsers}
+            batteries={batteries}
             now={now}
             onFocus={(userId) => {
               setFocus({ kind: "member", id: userId, nonce: Date.now() });

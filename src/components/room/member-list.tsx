@@ -1,6 +1,6 @@
 "use client";
 
-import { Crown, Navigation, UserMinus } from "lucide-react";
+import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Crown, Navigation, UserMinus } from "lucide-react";
 import { useState } from "react";
 import { MemberAvatar } from "@/components/member-avatar";
 import { etaText } from "@/components/pins/pin-details";
@@ -21,6 +21,7 @@ export function MemberList({
   online,
   headingTo = {},
   sosUsers,
+  batteries = {},
   now,
   onFocus,
 }: {
@@ -34,6 +35,8 @@ export function MemberList({
   headingTo?: Record<string, { title: string; arriveAt: number }>;
   /** Members with an active SOS. */
   sosUsers?: ReadonlySet<string>;
+  /** Battery level of members whose browser reports it, while they share. */
+  batteries?: Record<string, { level: number; charging: boolean }>;
   now: number;
   /** Show this member on the map. */
   onFocus: (userId: string) => void;
@@ -76,7 +79,12 @@ export function MemberList({
                   {isMe && <span className="font-normal text-muted-foreground">(you)</span>}
                   {member.role === "owner" && <Crown className="size-3.5 text-amber-500" aria-label="Room owner" />}
                 </span>
-                <span className="block text-xs text-muted-foreground">{status.text}</span>
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  {status.text}
+                  {member.is_sharing && batteries[member.user_id] && (
+                    <BatteryLevel {...batteries[member.user_id]} />
+                  )}
+                </span>
                 {headingTo[member.user_id] && (
                   <span className="flex items-center gap-1 text-xs font-medium text-primary">
                     <Navigation className="size-3 shrink-0" aria-hidden />
@@ -158,4 +166,20 @@ function sharingStatus(
     case "stale":
       return { text: `Last seen ${ago}`, live: false };
   }
+}
+
+function BatteryLevel({ level, charging }: { level: number; charging: boolean }) {
+  const pct = Math.round(level * 100);
+  const low = pct <= 15 && !charging;
+  const Icon = charging ? BatteryCharging : pct <= 15 ? BatteryLow : pct <= 60 ? BatteryMedium : BatteryFull;
+  return (
+    <span
+      className={cn("inline-flex items-center gap-0.5 tabular-nums", low && "font-medium text-red-600 dark:text-red-400")}
+      title={`Battery ${pct}%${charging ? ", charging" : ""}`}
+    >
+      · <Icon className="size-3.5" aria-hidden />
+      <span className="sr-only">Battery</span>
+      {pct}%
+    </span>
+  );
 }
