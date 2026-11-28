@@ -22,6 +22,7 @@ Share live location with a group in a room, pin places with messages, get direct
    4. [`20261125030000_guest_cleanup.sql`](supabase/migrations/20261125030000_guest_cleanup.sql): cleanup job for inactive guests (see below).
    5. [`20261125040000_api_rate_limits.sql`](supabase/migrations/20261125040000_api_rate_limits.sql): shared rate limits for directions and stop search. Without it the app still works, but limits are counted per server instance.
    6. [`20261128000000_room_lock.sql`](supabase/migrations/20261128000000_room_lock.sql): lets the owner lock a room so no one new can join.
+   7. [`20261128010000_chat.sql`](supabase/migrations/20261128010000_chat.sql): room chat.
 
    Only run the ones you haven't run yet.
 4. **Set up email accounts** (for *Save your account*):

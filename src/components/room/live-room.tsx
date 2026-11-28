@@ -24,6 +24,7 @@ import { useStopFinder } from "@/hooks/use-stop-finder";
 import { useLocationSharing } from "@/hooks/use-location-sharing";
 import { useNow } from "@/hooks/use-now";
 import { useRoomChannel } from "@/hooks/use-room-channel";
+import { deleteMessage, sendMessage } from "@/lib/chat";
 import { freshEtas, shouldResendEta, type EtaShare } from "@/lib/eta";
 import { loadApproximate, saveApproximate } from "@/lib/geo/approximate";
 import { loadShareTimer, saveShareTimer, shareTimerExpired, type ShareTimer } from "@/lib/share-timer";
@@ -41,6 +42,7 @@ import type { Room } from "@/lib/supabase/database.types";
 import { cn } from "@/lib/utils";
 import { BottomSheet, useIsDesktop, type SheetSnap } from "./bottom-sheet";
 import { ConfirmDialog } from "./confirm-dialog";
+import { ChatButton, ChatPanel } from "./chat-panel";
 import { MeetingPoint } from "./meeting-point";
 import { MemberList } from "./member-list";
 import { RoomHeader } from "./room-header";
@@ -488,6 +490,47 @@ export function LiveRoom({
     seenSos.current = current;
   }, [sosAlerts]);
 
+  // Chat: unread count while closed, and a toast for each new message from someone else.
+  const [chatOpen, setChatOpen] = useState(false);
+  const [seenMessageId, setSeenMessageId] = useState<string | null>(null);
+  const [historySeen, setHistorySeen] = useState(false);
+  const lastMessage = live.messages.at(-1);
+  // The first messages to arrive are history from before you opened the room: count them as read.
+  if (!historySeen && lastMessage) {
+    setHistorySeen(true);
+    setSeenMessageId(lastMessage.id);
+  }
+  if (chatOpen && lastMessage && lastMessage.id !== seenMessageId) setSeenMessageId(lastMessage.id);
+  const unread = useMemo(() => {
+    if (chatOpen) return 0;
+    const seenAt = live.messages.findIndex((m) => m.id === seenMessageId);
+    return live.messages.slice(seenAt + 1).filter((m) => m.user_id !== currentUserId).length;
+  }, [chatOpen, live.messages, seenMessageId, currentUserId]);
+  const toastedMessages = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    // The first batch is history: remember it without announcing.
+    if (toastedMessages.current === null) {
+      if (live.messages.length === 0) return;
+      toastedMessages.current = new Set(live.messages.map((m) => m.id));
+      return;
+    }
+    for (const m of live.messages) {
+      if (toastedMessages.current.has(m.id)) continue;
+      toastedMessages.current.add(m.id);
+      if (m.user_id === currentUserId || chatOpen) continue;
+      toast(`${authorName(m.user_id)}: ${m.body.length > 80 ? `${m.body.slice(0, 80)}…` : m.body}`, {
+        action: { label: "Open", onClick: () => setChatOpen(true) },
+      });
+    }
+  }, [live.messages, currentUserId, chatOpen, authorName]);
+  const chatAuthor = useCallback(
+    (userId: string) => {
+      const m = members.find((x) => x.user_id === userId);
+      return { name: m?.profile?.display_name ?? "Former member", color: m?.profile?.avatar_color ?? FALLBACK_COLOR };
+    },
+    [members],
+  );
+
   const startNavigation = () => {
     setPlacing(false);
     setFollowing(true);
@@ -736,10 +779,27 @@ export function LiveRoom({
         </div>
       )}
 
-      {!navActive && !mySos && (
-        <div className="pointer-events-none absolute right-3 bottom-[calc(var(--map-bottom)+11rem)] z-20 md:bottom-44">
-          <SosButton onSend={sendSos} />
+      {!navActive && (
+        <div className="pointer-events-none absolute right-3 bottom-[calc(var(--map-bottom)+11rem)] z-20 flex flex-col items-end gap-2 md:bottom-44">
+          {!chatOpen && <ChatButton unread={unread} onClick={() => setChatOpen(true)} />}
+          {!mySos && <SosButton onSend={sendSos} />}
         </div>
+      )}
+
+      {chatOpen && !navActive && (
+        <ChatPanel
+          messages={live.messages}
+          authorOf={chatAuthor}
+          currentUserId={currentUserId}
+          isOwner={isOwner}
+          available={live.chatAvailable}
+          onSend={async (body) => live.applyMessage(await sendMessage(room.id, body))}
+          onDelete={async (id) => {
+            await deleteMessage(id);
+            live.forgetMessage(id);
+          }}
+          onClose={() => setChatOpen(false)}
+        />
       )}
 
       {!navActive && (

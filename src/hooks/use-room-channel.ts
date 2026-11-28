@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
+import {
+  fetchMessages,
+  mergeMessages,
+  messageRemovedSchema,
+  messageRowSchema,
+  type ChatMessage,
+} from "@/lib/chat";
 import type { EtaShare } from "@/lib/eta";
 import { parsePresence, type PresenceExtras } from "@/lib/presence";
 import { friendlyError } from "@/lib/errors";
@@ -35,6 +42,13 @@ export type RoomLive = {
   /** Change your own published extras; `undefined` values withdraw that item. */
   updatePresence: (patch: Partial<PresenceExtras>) => void;
   status: ChannelStatus;
+  /** Room chat, oldest first. */
+  messages: ChatMessage[];
+  /** False when chat isn't set up in the database (migration not run). */
+  chatAvailable: boolean;
+  /** Show a message you just posted right away (the broadcast may arrive later). */
+  applyMessage: (message: ChatMessage) => void;
+  forgetMessage: (id: string) => void;
   /** Set when positions or pins couldn't be loaded (e.g. a migration hasn't been run). */
   loadError: string | null;
   /** Apply the result of your own create/update right away (private pins are never broadcast). */
@@ -62,6 +76,8 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
   const [pinsById, setPinsById] = useState<Record<string, Pin>>({});
   const [online, setOnline] = useState<ReadonlySet<string>>(EMPTY_SET);
   const [presence, setPresence] = useState<Record<string, PresenceExtras>>({});
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [chatAvailable, setChatAvailable] = useState(true);
   const channelRef = useRef<RealtimeChannel | null>(null);
   /** Your current presence extras, re-sent on every (re)connect. */
   const mine = useRef<PresenceExtras>({});
@@ -97,7 +113,20 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       setPinsById(Object.fromEntries(rows.map((pin) => [pin.id, pin])));
     };
 
+    // Chat is optional (its own migration); failing to load it never blocks the map.
+    const loadMessages = async () => {
+      try {
+        const rows = await fetchMessages(roomId);
+        if (cancelled) return;
+        setMessages((prev) => mergeMessages(prev, rows));
+        setChatAvailable(true);
+      } catch {
+        if (!cancelled) setChatAvailable(false);
+      }
+    };
+
     const load = async () => {
+      void loadMessages();
       const results = await Promise.allSettled([loadLocations(), loadPins()]);
       if (cancelled) return;
       const failed = results.find((r) => r.status === "rejected");
@@ -132,6 +161,14 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
             if (pinsRef.current[parsed.data.id]?.owner_id === userId) void loadPins().catch(() => {});
             else setPinsById((prev) => without(prev, parsed.data.id));
           })
+          .on("broadcast", { event: "message" }, ({ payload }) => {
+            const parsed = messageRowSchema.safeParse(payload);
+            if (parsed.success) setMessages((prev) => mergeMessages(prev, [parsed.data]));
+          })
+          .on("broadcast", { event: "message_removed" }, ({ payload }) => {
+            const parsed = messageRemovedSchema.safeParse(payload);
+            if (parsed.success) setMessages((prev) => prev.filter((m) => m.id !== parsed.data.id));
+          })
           .on("presence", { event: "sync" }, () => {
             if (cancelled) return;
             const state = channel.presenceState();
@@ -159,6 +196,7 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       cancelled = true;
       channelRef.current = null;
       setPresence({});
+      setMessages([]);
       close();
     };
   }, [roomId, userId]);
@@ -188,7 +226,26 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     [pinsById],
   );
 
-  return { locations, pins, online, presence, etas, shareEta, updatePresence, status, loadError, applyPin, forgetPin };
+  const applyMessage = useCallback((message: ChatMessage) => setMessages((prev) => mergeMessages(prev, [message])), []);
+  const forgetMessage = useCallback((id: string) => setMessages((prev) => prev.filter((m) => m.id !== id)), []);
+
+  return {
+    locations,
+    pins,
+    online,
+    presence,
+    etas,
+    shareEta,
+    updatePresence,
+    messages,
+    chatAvailable,
+    applyMessage,
+    forgetMessage,
+    status,
+    loadError,
+    applyPin,
+    forgetPin,
+  };
 }
 
 function presencePayload(extras: PresenceExtras) {

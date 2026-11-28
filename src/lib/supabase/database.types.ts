@@ -64,6 +64,14 @@ type PinInsert = Pick<PinRow, "room_id" | "lat" | "lng" | "title"> &
   Partial<Pick<PinRow, "message" | "icon" | "color" | "visibility">>;
 type PinUpdate = Partial<Pick<PinRow, "lat" | "lng" | "title" | "message" | "icon" | "color" | "visibility">>;
 
+type MessageRow = {
+  id: string;
+  room_id: string;
+  user_id: string;
+  body: string;
+  created_at: string;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -130,6 +138,20 @@ export type Database = {
           {
             foreignKeyName: "pins_room_id_owner_id_fkey";
             columns: ["room_id", "owner_id"];
+            isOneToOne: false;
+            referencedRelation: "room_members";
+            referencedColumns: ["room_id", "user_id"];
+          },
+        ];
+      };
+      messages: {
+        Row: MessageRow;
+        Insert: Pick<MessageRow, "room_id" | "body">;
+        Update: never;
+        Relationships: [
+          {
+            foreignKeyName: "messages_room_id_user_id_fkey";
+            columns: ["room_id", "user_id"];
             isOneToOne: false;
             referencedRelation: "room_members";
             referencedColumns: ["room_id", "user_id"];

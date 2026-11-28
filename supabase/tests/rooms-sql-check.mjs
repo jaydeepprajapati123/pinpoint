@@ -494,4 +494,42 @@ await rejects(
   await rejects(as(B, `update rooms set is_locked = false where id = $1`, [locked.id]), /permission denied/, "clients can't flip the lock directly");
 }
 
+// --- Chat (20261128010000_chat.sql) ---
+{
+  const chat = (await as(A, `select * from create_room('Chat room')`)).rows[0];
+  await as(B, `select join_room($1)`, [chat.code]);
+  const msg = (await as(B, `insert into messages (room_id, body) values ($1, '  hello  ') returning *`, [chat.id])).rows[0];
+  assert.equal(msg.body, "hello");
+  assert.equal(msg.user_id, B);
+  ok("members post messages as themselves, trimmed");
+  const sent = await db.query(`select event, payload from realtime.messages where topic = $1 and event like 'message%' order by id`, [`room:${chat.id}`]);
+  assert.equal(sent.rows.at(-1).event, "message");
+  assert.equal(sent.rows.at(-1).payload.body, "hello");
+  assert.equal(sent.rows.at(-1).payload.room_id, undefined);
+  ok("new messages are broadcast to the room channel");
+  assert.equal((await as(A, `select * from messages where room_id = $1`, [chat.id])).rows.length, 1);
+  assert.equal((await as(C, `select * from messages where room_id = $1`, [chat.id])).rows.length, 0);
+  ok("only members read messages");
+  await rejects(as(C, `insert into messages (room_id, body) values ($1, 'hi')`, [chat.id]), /row-level security|violates/, "non-members can't post");
+  await rejects(as(B, `insert into messages (room_id, user_id, body) values ($1, $2, 'fake')`, [chat.id, A]), /permission denied/, "can't post as someone else");
+  await rejects(as(B, `insert into messages (room_id, body) values ($1, '   ')`, [chat.id]), /check constraint|violates/, "empty messages are rejected");
+  await rejects(as(B, `update messages set body = 'edited' where id = $1`, [msg.id]), /permission denied/, "messages can't be edited");
+  const aDel = await as(C, `delete from messages where id = $1 returning id`, [msg.id]);
+  assert.equal(aDel.rows.length, 0);
+  ok("non-members can't delete messages");
+  const own = (await as(A, `insert into messages (room_id, body) values ($1, 'owner here') returning id`, [chat.id])).rows[0];
+  assert.equal((await as(B, `delete from messages where id = $1 returning id`, [own.id])).rows.length, 0);
+  ok("members can't delete others' messages");
+  assert.equal((await as(A, `delete from messages where id = $1 returning id`, [msg.id])).rows.length, 1);
+  ok("the room owner can remove any message");
+  const removed = await db.query(`select payload from realtime.messages where topic = $1 and event = 'message_removed' order by id desc limit 1`, [`room:${chat.id}`]);
+  assert.equal(removed.rows[0].payload.id, msg.id);
+  ok("deleted messages are announced");
+  for (let i = 0; i < 20; i++) await as(B, `insert into messages (room_id, body) values ($1, $2)`, [chat.id, `m${i}`]);
+  await rejects(as(B, `insert into messages (room_id, body) values ($1, 'one too many')`, [chat.id]), /too_many_messages/, "flood guard: 20 messages a minute");
+  await as(B, `select leave_room($1)`, [chat.id]);
+  assert.equal((await as(A, `select * from messages where room_id = $1 and user_id = $2`, [chat.id, B])).rows.length, 0);
+  ok("leaving a room deletes your messages in it");
+}
+
 console.log("\nALL SQL TESTS PASSED");
