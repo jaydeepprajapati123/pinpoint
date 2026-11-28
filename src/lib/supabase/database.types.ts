@@ -72,6 +72,14 @@ type MessageRow = {
   created_at: string;
 };
 
+type PinReactionRow = {
+  pin_id: string;
+  room_id: string;
+  user_id: string;
+  emoji: string;
+  created_at: string;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -143,6 +151,12 @@ export type Database = {
             referencedColumns: ["room_id", "user_id"];
           },
         ];
+      };
+      pin_reactions: {
+        Row: PinReactionRow;
+        Insert: Pick<PinReactionRow, "pin_id" | "emoji">;
+        Update: never;
+        Relationships: [];
       };
       messages: {
         Row: MessageRow;

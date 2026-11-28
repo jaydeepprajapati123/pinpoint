@@ -532,4 +532,37 @@ await rejects(
   ok("leaving a room deletes your messages in it");
 }
 
+// --- Pin reactions (20261128020000_pin_reactions.sql) ---
+{
+  const r = (await as(A, `select * from create_room('Reactions')`)).rows[0];
+  await as(B, `select join_room($1)`, [r.code]);
+  const shared = (await as(A, `insert into pins (room_id, lat, lng, title, visibility) values ($1, 1, 1, 'Cafe', 'room') returning id`, [r.id])).rows[0];
+  const secret = (await as(A, `insert into pins (room_id, lat, lng, title) values ($1, 1, 1, 'Mine') returning id`, [r.id])).rows[0];
+  const added = (await as(B, `insert into pin_reactions (pin_id, emoji) values ($1, '👍') returning *`, [shared.id])).rows[0];
+  assert.equal(added.room_id, r.id);
+  assert.equal(added.user_id, B);
+  ok("members react to shared pins; room comes from the pin");
+  const sent = await db.query(`select event, payload from realtime.messages where topic = $1 and event like 'reaction%' order by id desc limit 1`, [`room:${r.id}`]);
+  assert.equal(sent.rows[0].event, "reaction_added");
+  assert.deepEqual(sent.rows[0].payload, { pin_id: shared.id, user_id: B, emoji: "👍" });
+  ok("reactions on shared pins are broadcast");
+  await rejects(as(B, `insert into pin_reactions (pin_id, emoji) values ($1, '👍')`, [secret.id]), /pin_not_found|row-level security|violates/, "can't react to someone else's private pin");
+  await as(A, `insert into pin_reactions (pin_id, emoji) values ($1, '❤️')`, [secret.id]);
+  assert.equal((await as(B, `select * from pin_reactions where pin_id = $1`, [secret.id])).rows.length, 0);
+  ok("reactions on a private pin stay private");
+  await rejects(as(B, `insert into pin_reactions (pin_id, emoji) values ($1, '💩')`, [shared.id]), /check constraint|violates/, "only the offered emoji are allowed");
+  await rejects(as(B, `insert into pin_reactions (pin_id, emoji) values ($1, '👍')`, [shared.id]), /duplicate key|unique/, "one of each emoji per person");
+  await rejects(as(C, `insert into pin_reactions (pin_id, emoji) values ($1, '🎉')`, [shared.id]), /pin_not_found|row-level security|violates/, "non-members can't react");
+  assert.equal((await as(A, `delete from pin_reactions where pin_id = $1 and user_id = $2 returning *`, [shared.id, B])).rows.length, 0);
+  ok("you can't remove someone else's reaction");
+  assert.equal((await as(B, `delete from pin_reactions where pin_id = $1 and user_id = $2 returning *`, [shared.id, B])).rows.length, 1);
+  const gone = await db.query(`select event from realtime.messages where topic = $1 and event like 'reaction%' order by id desc limit 1`, [`room:${r.id}`]);
+  assert.equal(gone.rows[0].event, "reaction_removed");
+  ok("removing your reaction is broadcast");
+  await as(B, `insert into pin_reactions (pin_id, emoji) values ($1, '🎉')`, [shared.id]);
+  await as(A, `delete from pins where id = $1`, [shared.id]);
+  assert.equal((await db.query(`select count(*)::int as n from pin_reactions where pin_id = $1`, [shared.id])).rows[0].n, 0);
+  ok("reactions go away with their pin");
+}
+
 console.log("\nALL SQL TESTS PASSED");

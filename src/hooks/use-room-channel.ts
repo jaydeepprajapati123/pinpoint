@@ -10,6 +10,7 @@ import {
   type ChatMessage,
 } from "@/lib/chat";
 import type { EtaShare } from "@/lib/eta";
+import { fetchReactions, reactionKey, reactionSchema, type Reaction } from "@/lib/reactions";
 import { parsePresence, type PresenceExtras } from "@/lib/presence";
 import { friendlyError } from "@/lib/errors";
 import {
@@ -42,6 +43,12 @@ export type RoomLive = {
   /** Change your own published extras; `undefined` values withdraw that item. */
   updatePresence: (patch: Partial<PresenceExtras>) => void;
   status: ChannelStatus;
+  /** Emoji reactions on the pins you can see. */
+  reactions: Reaction[];
+  /** False when reactions aren't set up in the database (migration not run). */
+  reactionsAvailable: boolean;
+  /** Apply your own reaction change right away. */
+  applyReaction: (reaction: Reaction, on: boolean) => void;
   /** Room chat, oldest first. */
   messages: ChatMessage[];
   /** False when chat isn't set up in the database (migration not run). */
@@ -77,6 +84,8 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
   const [online, setOnline] = useState<ReadonlySet<string>>(EMPTY_SET);
   const [presence, setPresence] = useState<Record<string, PresenceExtras>>({});
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [reactionsByKey, setReactionsByKey] = useState<Record<string, Reaction>>({});
+  const [reactionsAvailable, setReactionsAvailable] = useState(true);
   const [chatAvailable, setChatAvailable] = useState(true);
   const channelRef = useRef<RealtimeChannel | null>(null);
   /** Your current presence extras, re-sent on every (re)connect. */
@@ -125,8 +134,20 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       }
     };
 
+    const loadReactions = async () => {
+      try {
+        const rows = await fetchReactions(roomId);
+        if (cancelled) return;
+        setReactionsByKey(Object.fromEntries(rows.map((r) => [reactionKey(r), r])));
+        setReactionsAvailable(true);
+      } catch {
+        if (!cancelled) setReactionsAvailable(false);
+      }
+    };
+
     const load = async () => {
       void loadMessages();
+      void loadReactions();
       const results = await Promise.allSettled([loadLocations(), loadPins()]);
       if (cancelled) return;
       const failed = results.find((r) => r.status === "rejected");
@@ -160,6 +181,14 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
             // in which case you should still see it. Reload your own pins instead of guessing.
             if (pinsRef.current[parsed.data.id]?.owner_id === userId) void loadPins().catch(() => {});
             else setPinsById((prev) => without(prev, parsed.data.id));
+          })
+          .on("broadcast", { event: "reaction_added" }, ({ payload }) => {
+            const parsed = reactionSchema.safeParse(payload);
+            if (parsed.success) setReactionsByKey((prev) => ({ ...prev, [reactionKey(parsed.data)]: parsed.data }));
+          })
+          .on("broadcast", { event: "reaction_removed" }, ({ payload }) => {
+            const parsed = reactionSchema.safeParse(payload);
+            if (parsed.success) setReactionsByKey((prev) => without(prev, reactionKey(parsed.data)));
           })
           .on("broadcast", { event: "message" }, ({ payload }) => {
             const parsed = messageRowSchema.safeParse(payload);
@@ -197,6 +226,7 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       channelRef.current = null;
       setPresence({});
       setMessages([]);
+      setReactionsByKey({});
       close();
     };
   }, [roomId, userId]);
@@ -226,6 +256,19 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     [pinsById],
   );
 
+  const applyReaction = useCallback(
+    (reaction: Reaction, on: boolean) =>
+      setReactionsByKey((prev) =>
+        on ? { ...prev, [reactionKey(reaction)]: reaction } : without(prev, reactionKey(reaction)),
+      ),
+    [],
+  );
+  // Only reactions on pins you can still see.
+  const reactions = useMemo(
+    () => Object.values(reactionsByKey).filter((r) => r.pin_id in pinsById),
+    [reactionsByKey, pinsById],
+  );
+
   const applyMessage = useCallback((message: ChatMessage) => setMessages((prev) => mergeMessages(prev, [message])), []);
   const forgetMessage = useCallback((id: string) => setMessages((prev) => prev.filter((m) => m.id !== id)), []);
 
@@ -237,6 +280,9 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     etas,
     shareEta,
     updatePresence,
+    reactions,
+    reactionsAvailable,
+    applyReaction,
     messages,
     chatAvailable,
     applyMessage,

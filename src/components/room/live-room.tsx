@@ -25,6 +25,7 @@ import { useLocationSharing } from "@/hooks/use-location-sharing";
 import { useNow } from "@/hooks/use-now";
 import { useRoomChannel } from "@/hooks/use-room-channel";
 import { deleteMessage, sendMessage } from "@/lib/chat";
+import { addReaction, removeReaction, summarizeReactions } from "@/lib/reactions";
 import { freshEtas, shouldResendEta, type EtaShare } from "@/lib/eta";
 import { loadApproximate, saveApproximate } from "@/lib/geo/approximate";
 import { loadShareTimer, saveShareTimer, shareTimerExpired, type ShareTimer } from "@/lib/share-timer";
@@ -203,6 +204,11 @@ export function LiveRoom({
     [etas, live.pins],
   );
 
+  const reactionsByPin = useMemo(
+    () => summarizeReactions(live.reactions, currentUserId, authorName),
+    [live.reactions, currentUserId, authorName],
+  );
+
   const mapPins = useMemo<MapPin[]>(
     () =>
       live.pins.map((pin) => {
@@ -225,9 +231,10 @@ export function LiveRoom({
           isMine,
           canDelete: isMine || (isOwner && pin.visibility === "room"),
           onTheWay,
+          reactions: live.reactionsAvailable ? (reactionsByPin.get(pin.id) ?? []) : undefined,
         };
       }),
-    [live.pins, authorName, currentUserId, isOwner, etas, members],
+    [live.pins, authorName, currentUserId, isOwner, etas, members, live.reactionsAvailable, reactionsByPin],
   );
 
   // "Aarav arrived at Café": other members with a current position, against every pin you can see.
@@ -715,6 +722,14 @@ export function LiveRoom({
           onEditPin={(pin) => setPinDialog({ mode: "edit", pin })}
           onDeletePin={setDeleting}
           onDirections={startDirections}
+          onReact={(pin, emoji, on) => {
+            const reaction = { pin_id: pin.id, user_id: currentUserId, emoji };
+            live.applyReaction(reaction, on);
+            (on ? addReaction(pin.id, emoji) : removeReaction(pin.id, currentUserId, emoji)).catch((err) => {
+              live.applyReaction(reaction, !on);
+              toast.error(friendlyError(err));
+            });
+          }}
           route={ready ? { coordinates: ready.route.coordinates, nonce: ready.nonce } : null}
           suggestions={
             finder.state.status === "ready"

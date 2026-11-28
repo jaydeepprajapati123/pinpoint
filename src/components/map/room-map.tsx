@@ -23,6 +23,7 @@ import { MAP_STYLE_DARK_URL, MAP_STYLE_URL } from "@/lib/map-style";
 import { useTheme } from "@/lib/theme";
 import type { Pin } from "@/lib/pins";
 import { PinDetails, type OnTheWay } from "@/components/pins/pin-details";
+import type { ReactionEmoji, ReactionSummary } from "@/lib/reactions";
 import { PinMarker } from "@/components/pins/pin-marker";
 import { formatDetour } from "@/lib/stops/client";
 import type { StopSuggestion } from "@/lib/stops/types";
@@ -45,6 +46,8 @@ export type MapPin = {
   canDelete: boolean;
   /** Members navigating here who share their ETA, soonest first. */
   onTheWay?: OnTheWay[];
+  /** Reactions on the pin; undefined when reactions aren't available. */
+  reactions?: ReactionSummary[];
 };
 
 type Selection = { kind: "member" | "pin" | "suggestion"; id: string };
@@ -64,6 +67,8 @@ type Props = {
   onEditPin: (pin: Pin) => void;
   onDeletePin: (pin: Pin) => void;
   onDirections: (pin: Pin) => void;
+  /** Add (on) or remove your emoji reaction on a pin. */
+  onReact?: (pin: Pin, emoji: ReactionEmoji, on: boolean) => void;
   /** Route to draw; the map re-frames whenever `nonce` changes. */
   route: { coordinates: [number, number][]; nonce: number } | null;
   /** Suggested stops to show; the map frames them whenever `nonce` changes. */
@@ -148,6 +153,7 @@ function RoomMapView({
   onEditPin,
   onDeletePin,
   onDirections,
+  onReact,
   route,
   suggestions,
   onAddSuggestion,
@@ -746,6 +752,8 @@ function RoomMapView({
               isMine={selectedPin.isMine}
               canDelete={selectedPin.canDelete}
               onTheWay={selectedPin.onTheWay}
+              reactions={selectedPin.reactions}
+              onReact={onReact ? (emoji, on) => onReact(selectedPin.pin, emoji, on) : undefined}
               now={now}
               onEdit={() => onEditPin(selectedPin.pin)}
               onDelete={() => onDeletePin(selectedPin.pin)}

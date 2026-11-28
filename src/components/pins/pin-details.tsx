@@ -1,6 +1,8 @@
 import { Globe, Lock, Navigation, Pencil, Route, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatDuration } from "@/lib/directions";
+import { REACTIONS, type ReactionEmoji, type ReactionSummary } from "@/lib/reactions";
+import { cn } from "@/lib/utils";
 import { formatAgo } from "@/lib/geo/freshness";
 import type { Pin } from "@/lib/pins";
 import { PinIcon } from "./pin-icon";
@@ -15,6 +17,8 @@ export function PinDetails({
   isMine,
   canDelete,
   onTheWay = [],
+  reactions,
+  onReact,
   now,
   onEdit,
   onDelete,
@@ -25,6 +29,9 @@ export function PinDetails({
   isMine: boolean;
   canDelete: boolean;
   onTheWay?: OnTheWay[];
+  /** Reactions on this pin; undefined hides the row (reactions not set up). */
+  reactions?: ReactionSummary[];
+  onReact?: (emoji: ReactionEmoji, on: boolean) => void;
   now: number;
   onEdit: () => void;
   onDelete: () => void;
@@ -63,6 +70,30 @@ export function PinDetails({
             </li>
           ))}
         </ul>
+      )}
+      {reactions && onReact && (
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Reactions">
+          {REACTIONS.map((emoji) => {
+            const s = reactions.find((r) => r.emoji === emoji);
+            return (
+              <button
+                key={emoji}
+                type="button"
+                aria-pressed={s?.mine ?? false}
+                onClick={() => onReact(emoji, !s?.mine)}
+                title={s ? s.names.join(", ") : `React with ${emoji}`}
+                className={cn(
+                  "flex h-7 items-center gap-0.5 rounded-full border px-1.5 text-sm transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+                  s?.mine ? "border-primary bg-primary/10" : "bg-card hover:bg-muted",
+                  !s && "opacity-60 hover:opacity-100",
+                )}
+              >
+                <span aria-hidden>{emoji}</span>
+                {s && <span className="text-xs font-medium tabular-nums">{s.count}</span>}
+              </button>
+            );
+          })}
+        </div>
       )}
       <div className="flex flex-wrap gap-1.5">
         <Button size="sm" onClick={onDirections}>
