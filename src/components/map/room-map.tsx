@@ -19,7 +19,8 @@ import { Button } from "@/components/ui/button";
 import { circleRing } from "@/lib/geo/distance";
 import { formatAccuracy, formatAgo, freshness } from "@/lib/geo/freshness";
 import type { MemberLocation } from "@/lib/locations";
-import { MAP_STYLE_URL } from "@/lib/map-style";
+import { MAP_STYLE_DARK_URL, MAP_STYLE_URL } from "@/lib/map-style";
+import { useTheme } from "@/lib/theme";
 import type { Pin } from "@/lib/pins";
 import { PinDetails, type OnTheWay } from "@/components/pins/pin-details";
 import { PinMarker } from "@/components/pins/pin-marker";
@@ -155,6 +156,7 @@ function RoomMapView({
   onNavigationInterrupt,
 }: Props) {
   const mapRef = useRef<MapRef>(null);
+  const { resolved: resolvedTheme } = useTheme();
   const [loaded, setLoaded] = useState(false);
   const [rotated, setRotated] = useState(false);
   const navigating = navigation !== null;
@@ -512,7 +514,7 @@ function RoomMapView({
       <Map
         ref={mapRef}
         initialViewState={WORLD_VIEW}
-        mapStyle={MAP_STYLE_URL}
+        mapStyle={resolvedTheme === "dark" ? MAP_STYLE_DARK_URL : MAP_STYLE_URL}
         style={{ width: "100%", height: "100%" }}
         onLoad={(e) => {
           // Collapse the attribution to its (i) button once the map has settled (MapLibre expands it

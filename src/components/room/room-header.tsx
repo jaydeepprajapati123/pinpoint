@@ -19,6 +19,7 @@ import { formatRoomCode, roomPath } from "@/lib/room-code";
 import { closeRoom, leaveRoom, regenerateRoomCode } from "@/lib/rooms";
 import type { Room } from "@/lib/supabase/database.types";
 import { cn } from "@/lib/utils";
+import { ThemePicker } from "@/components/theme-toggle";
 import { ConfirmDialog } from "./confirm-dialog";
 import { InviteDialog } from "./invite-dialog";
 
@@ -121,6 +122,10 @@ export function RoomHeader({
           <DropdownMenuItem onClick={() => setDialog("leave")}>
             <DoorOpen /> Leave room
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <div className="px-1 py-1">
+            <ThemePicker />
+          </div>
         </DropdownMenuContent>
       </DropdownMenu>
 
