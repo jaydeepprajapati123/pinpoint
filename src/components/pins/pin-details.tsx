@@ -1,8 +1,12 @@
-import { Globe, Lock, Pencil, Route, Trash2 } from "lucide-react";
+import { Globe, Lock, Navigation, Pencil, Route, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { formatDuration } from "@/lib/directions";
 import { formatAgo } from "@/lib/geo/freshness";
 import type { Pin } from "@/lib/pins";
 import { PinIcon } from "./pin-icon";
+
+/** Someone navigating to this pin who is sharing their ETA. */
+export type OnTheWay = { userId: string; name: string; color: string; arriveAt: number };
 
 /** Popup body for a pin. Actions appear only when the viewer may use them. */
 export function PinDetails({
@@ -10,6 +14,7 @@ export function PinDetails({
   authorName,
   isMine,
   canDelete,
+  onTheWay = [],
   now,
   onEdit,
   onDelete,
@@ -19,6 +24,7 @@ export function PinDetails({
   authorName: string;
   isMine: boolean;
   canDelete: boolean;
+  onTheWay?: OnTheWay[];
   now: number;
   onEdit: () => void;
   onDelete: () => void;
@@ -47,6 +53,17 @@ export function PinDetails({
         {isMine ? "You" : authorName} · {formatAgo(Date.parse(pin.created_at), now)}
         {pin.visibility === "private" && " · only you"}
       </p>
+      {onTheWay.length > 0 && (
+        <ul className="flex flex-col gap-1 rounded-lg bg-muted/70 px-2 py-1.5 text-xs" aria-label="On the way here">
+          {onTheWay.map((p) => (
+            <li key={p.userId} className="flex items-center gap-1.5">
+              <Navigation className="size-3 shrink-0" style={{ color: p.color }} aria-hidden />
+              <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
+              <span className="text-muted-foreground tabular-nums">{etaText(p.arriveAt, now)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="flex flex-wrap gap-1.5">
         <Button size="sm" onClick={onDirections}>
           <Route /> Directions
@@ -64,4 +81,10 @@ export function PinDetails({
       </div>
     </div>
   );
+}
+
+/** "12 min away", or "arriving" in the last half-minute. */
+export function etaText(arriveAt: number, now: number): string {
+  const s = (arriveAt - now) / 1000;
+  return s <= 30 ? "arriving" : `${formatDuration(s)} away`;
 }

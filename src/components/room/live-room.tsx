@@ -9,6 +9,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { DirectionsPanel, DirectionsPeek } from "@/components/directions/directions-panel";
 import { NAV_FOOTER_HEIGHT, NavigationOverlay } from "@/components/navigation/navigation-overlay";
 import { useNavigation } from "@/hooks/use-navigation";
+import { useArrivalAlerts } from "@/hooks/use-arrival-alerts";
 import { StopFinder } from "@/components/directions/stop-finder";
 import { RoomMap, type MapFocus, type MapPerson, type MapPin } from "@/components/map/room-map-loader";
 import type { MapInsets } from "@/components/map/room-map";
@@ -21,7 +22,9 @@ import { useStopFinder } from "@/hooks/use-stop-finder";
 import { useLocationSharing } from "@/hooks/use-location-sharing";
 import { useNow } from "@/hooks/use-now";
 import { useRoomChannel } from "@/hooks/use-room-channel";
+import { freshEtas, shouldResendEta, type EtaShare } from "@/lib/eta";
 import { friendlyError } from "@/lib/errors";
+import { freshness } from "@/lib/geo/freshness";
 import { geolocationErrorMessage } from "@/lib/geo/geolocation";
 import { setSharing, type MemberLocation } from "@/lib/locations";
 import { createPin, deletePin, PIN_TITLE_MAX, updatePin, type Pin } from "@/lib/pins";
@@ -126,19 +129,70 @@ export function LiveRoom({
     [members],
   );
 
+  // Other members' ETAs, for pins you can see. Recomputed each second so old estimates drop out.
+  const etas = useMemo(() => {
+    const out: Record<string, EtaShare> = {};
+    for (const [userId, eta] of Object.entries(freshEtas(live.etas, now))) {
+      if (userId === currentUserId) continue;
+      if (!members.some((m) => m.user_id === userId)) continue;
+      if (!live.pins.some((p) => p.id === eta.pinId)) continue;
+      out[userId] = eta;
+    }
+    return out;
+  }, [live.etas, live.pins, members, currentUserId, now]);
+
+  const headingTo = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(etas).map(([userId, eta]) => [
+          userId,
+          { title: live.pins.find((p) => p.id === eta.pinId)?.title ?? "a pin", arriveAt: eta.arriveAt },
+        ]),
+      ),
+    [etas, live.pins],
+  );
+
   const mapPins = useMemo<MapPin[]>(
     () =>
       live.pins.map((pin) => {
         const isMine = pin.owner_id === currentUserId;
+        const onTheWay = Object.entries(etas)
+          .filter(([, eta]) => eta.pinId === pin.id)
+          .map(([userId, eta]) => {
+            const member = members.find((m) => m.user_id === userId);
+            return {
+              userId,
+              name: member?.profile?.display_name ?? "Unknown",
+              color: member?.profile?.avatar_color ?? FALLBACK_COLOR,
+              arriveAt: eta.arriveAt,
+            };
+          })
+          .sort((a, b) => a.arriveAt - b.arriveAt);
         return {
           pin,
           authorName: authorName(pin.owner_id),
           isMine,
           canDelete: isMine || (isOwner && pin.visibility === "room"),
+          onTheWay,
         };
       }),
-    [live.pins, authorName, currentUserId, isOwner],
+    [live.pins, authorName, currentUserId, isOwner, etas, members],
   );
+
+  // "Aarav arrived at Café": other members with a current position, against every pin you can see.
+  const fencePeople = useMemo(
+    () =>
+      people
+        .filter((p) => !p.isMe && freshness(p.location.updatedAt, now) !== "stale")
+        .map((p) => ({ userId: p.userId, lat: p.location.lat, lng: p.location.lng, accuracy: p.location.accuracy })),
+    [people, now],
+  );
+  useArrivalAlerts({
+    people: fencePeople,
+    pins: live.pins,
+    nameOf: authorName,
+    titleOf: (pinId) => live.pins.find((p) => p.id === pinId)?.title ?? "a pin",
+  });
 
   // Route from your live position when you're sharing; otherwise the hook asks for it once.
   const myPosition = sharing ? (locations[currentUserId] ?? null) : null;
@@ -231,6 +285,31 @@ export function LiveRoom({
     stops: navRoute?.stops ?? [],
     onReroute: directions.reroute,
   });
+
+  // Share your ETA while navigating to a shared pin, if you're also sharing your location.
+  const etaPinId =
+    navActive && navRoute && sharing && live.pins.some((p) => p.id === navRoute.target.pinId && p.visibility === "room")
+      ? navRoute.target.pinId
+      : null;
+  const navProgress = nav.view.status === "active" ? nav.view.progress : null;
+  const { shareEta } = live;
+  const sentEta = useRef<EtaShare | null>(null);
+  useEffect(() => {
+    const at = Date.now();
+    const next: EtaShare | null =
+      etaPinId && navProgress
+        ? {
+            pinId: etaPinId,
+            arriveAt: at + navProgress.remainingS * 1000,
+            remainingM: Math.round(navProgress.remainingM),
+            mode: directions.mode,
+            sentAt: at,
+          }
+        : null;
+    if (!shouldResendEta(sentEta.current, next)) return;
+    sentEta.current = next;
+    shareEta(next);
+  }, [etaPinId, navProgress, directions.mode, shareEta]);
 
   const startNavigation = () => {
     setPlacing(false);
@@ -343,6 +422,7 @@ export function LiveRoom({
             isOwner={isOwner}
             locations={locations}
             online={live.online}
+            headingTo={headingTo}
             now={now}
             onFocus={(userId) => {
               setFocus({ kind: "member", id: userId, nonce: Date.now() });
@@ -453,6 +533,7 @@ export function LiveRoom({
           now={now}
           following={following}
           muted={nav.muted}
+          sharingEta={etaPinId !== null}
           onToggleMute={nav.toggleMute}
           onRecenter={() => setFollowing(true)}
           onOverview={() => {

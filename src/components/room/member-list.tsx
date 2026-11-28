@@ -1,8 +1,9 @@
 "use client";
 
-import { Crown, UserMinus } from "lucide-react";
+import { Crown, Navigation, UserMinus } from "lucide-react";
 import { useState } from "react";
 import { MemberAvatar } from "@/components/member-avatar";
+import { etaText } from "@/components/pins/pin-details";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatAgo, freshness } from "@/lib/geo/freshness";
@@ -18,6 +19,7 @@ export function MemberList({
   isOwner,
   locations,
   online,
+  headingTo = {},
   now,
   onFocus,
 }: {
@@ -27,6 +29,8 @@ export function MemberList({
   isOwner: boolean;
   locations: Record<string, MemberLocation>;
   online: ReadonlySet<string>;
+  /** Where members sharing an ETA are heading, by user id. */
+  headingTo?: Record<string, { title: string; arriveAt: number }>;
   now: number;
   /** Show this member on the map. */
   onFocus: (userId: string) => void;
@@ -70,6 +74,14 @@ export function MemberList({
                   {member.role === "owner" && <Crown className="size-3.5 text-amber-500" aria-label="Room owner" />}
                 </span>
                 <span className="block text-xs text-muted-foreground">{status.text}</span>
+                {headingTo[member.user_id] && (
+                  <span className="flex items-center gap-1 text-xs font-medium text-primary">
+                    <Navigation className="size-3 shrink-0" aria-hidden />
+                    <span className="truncate">
+                      {headingTo[member.user_id].title} · {etaText(headingTo[member.user_id].arriveAt, now)}
+                    </span>
+                  </span>
+                )}
               </span>
               {status.live && (
                 <Badge className="rounded-full bg-live/15 text-[color-mix(in_oklch,var(--live),black_25%)] dark:text-live">
