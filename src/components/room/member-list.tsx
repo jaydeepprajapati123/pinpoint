@@ -22,6 +22,7 @@ export function MemberList({
   headingTo = {},
   sosUsers,
   batteries = {},
+  approxUsers,
   now,
   onFocus,
 }: {
@@ -37,6 +38,8 @@ export function MemberList({
   sosUsers?: ReadonlySet<string>;
   /** Battery level of members whose browser reports it, while they share. */
   batteries?: Record<string, { level: number; charging: boolean }>;
+  /** Members sharing a ~500 m approximate position. */
+  approxUsers?: ReadonlySet<string>;
   now: number;
   /** Show this member on the map. */
   onFocus: (userId: string) => void;
@@ -79,8 +82,9 @@ export function MemberList({
                   {isMe && <span className="font-normal text-muted-foreground">(you)</span>}
                   {member.role === "owner" && <Crown className="size-3.5 text-amber-500" aria-label="Room owner" />}
                 </span>
-                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  {status.text}
+                <span className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground [&>*]:whitespace-nowrap">
+                  <span>{status.text}</span>
+                  {member.is_sharing && approxUsers?.has(member.user_id) && <span>· approximate</span>}
                   {member.is_sharing && batteries[member.user_id] && (
                     <BatteryLevel {...batteries[member.user_id]} />
                   )}

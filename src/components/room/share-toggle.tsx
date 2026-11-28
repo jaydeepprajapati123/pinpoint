@@ -1,6 +1,6 @@
 "use client";
 
-import { Navigation, Timer, TriangleAlert } from "lucide-react";
+import { Crosshair, Navigation, Timer, TriangleAlert } from "lucide-react";
 import { useId, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
@@ -25,6 +25,8 @@ export function ShareToggle({
   timer = null,
   now = 0,
   onTimerChange,
+  approximate = false,
+  onApproximateChange,
   onChanged,
 }: {
   roomId: string;
@@ -36,6 +38,9 @@ export function ShareToggle({
   timer?: ShareTimer;
   now?: number;
   onTimerChange?: (timer: ShareTimer) => void;
+  /** Share a ~500 m area instead of your exact position. */
+  approximate?: boolean;
+  onApproximateChange?: (on: boolean) => void;
   /** Reload room state so `sharing` reflects the change right away. */
   onChanged: () => Promise<void>;
 }) {
@@ -84,7 +89,9 @@ export function ShareToggle({
           <p className={cn("truncate text-xs", checked ? "text-accent-foreground/75" : "text-muted-foreground")}>
             {!checked
               ? "Only you know where you are"
-              : timer?.kind === "for"
+              : approximate
+                ? "Room sees a ~500 m area"
+                : timer?.kind === "for"
                 ? `Visible · stops in ${formatTimeLeft(timer.until, now)}`
                 : timer?.kind === "arrive"
                   ? "Visible · stops when you arrive"
@@ -116,6 +123,17 @@ export function ShareToggle({
           ))}
           <TimerChip selected={timer?.kind === "arrive"} onClick={() => onTimerChange({ kind: "arrive" })}>
             Until I arrive
+          </TimerChip>
+        </div>
+      )}
+      {sharing && onApproximateChange && (
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="How precise">
+          <Crosshair className="mr-0.5 size-3.5 text-muted-foreground" aria-hidden />
+          <TimerChip selected={!approximate} onClick={() => onApproximateChange(false)}>
+            Exact
+          </TimerChip>
+          <TimerChip selected={approximate} onClick={() => onApproximateChange(true)}>
+            Approximate (~500 m)
           </TimerChip>
         </div>
       )}

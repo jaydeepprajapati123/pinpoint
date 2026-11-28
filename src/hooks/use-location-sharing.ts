@@ -8,6 +8,7 @@ import {
   geolocationUnavailableReason,
   isPermissionDenied,
 } from "@/lib/geo/geolocation";
+import { approximateFix } from "@/lib/geo/approximate";
 import { SEND_POLICY, shouldSend, toFix, type Fix } from "@/lib/geo/throttle";
 import { sendLocation } from "@/lib/locations";
 
@@ -19,10 +20,13 @@ import { sendLocation } from "@/lib/locations";
 export function useLocationSharing({
   roomId,
   enabled,
+  approximate = false,
   onPermissionDenied,
 }: {
   roomId: string;
   enabled: boolean;
+  /** Send a ~500 m grid position instead of the real one (the returned `fix` stays exact). */
+  approximate?: boolean;
   onPermissionDenied: () => void;
 }): { fix: Fix | null; error: string | null } {
   const [fix, setFix] = useState<Fix | null>(null);
@@ -37,7 +41,8 @@ export function useLocationSharing({
     let inFlight = false;
     let stopped = false;
 
-    const send = (next: Fix) => {
+    const send = (exact: Fix) => {
+      const next = approximate ? approximateFix(exact) : exact;
       if (inFlight || !shouldSend(lastSent, next)) return;
       const previous = lastSent;
       lastSent = next;
@@ -91,7 +96,7 @@ export function useLocationSharing({
       window.clearInterval(heartbeat);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [enabled, roomId]);
+  }, [enabled, roomId, approximate]);
 
   return { fix: enabled ? fix : null, error: enabled ? error : null };
 }

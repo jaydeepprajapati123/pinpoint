@@ -24,6 +24,7 @@ import { useLocationSharing } from "@/hooks/use-location-sharing";
 import { useNow } from "@/hooks/use-now";
 import { useRoomChannel } from "@/hooks/use-room-channel";
 import { freshEtas, shouldResendEta, type EtaShare } from "@/lib/eta";
+import { loadApproximate, saveApproximate } from "@/lib/geo/approximate";
 import { loadShareTimer, saveShareTimer, shareTimerExpired, type ShareTimer } from "@/lib/share-timer";
 import { friendlyError } from "@/lib/errors";
 import { freshness } from "@/lib/geo/freshness";
@@ -74,9 +75,23 @@ export function LiveRoom({
   const [sheetHeight, setSheetHeight] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
 
+  // Approximate mode: positions are blurred to a ~500 m grid on this device before they're sent.
+  const [approximate, setApproximate] = useState(() =>
+    typeof window === "undefined" ? false : loadApproximate(room.id),
+  );
+  const changeApproximate = useCallback(
+    (on: boolean) => {
+      setApproximate(on);
+      saveApproximate(room.id, on);
+      toast(on ? "The room now sees only a ~500 m area around you." : "The room now sees your exact position.");
+    },
+    [room.id],
+  );
+
   const { fix, error: locationError } = useLocationSharing({
     roomId: room.id,
     enabled: sharing,
+    approximate,
     onPermissionDenied: () => {
       toast.error(geolocationErrorMessage({ code: 1 }));
       setSharing(room.id, currentUserId, false)
@@ -320,7 +335,7 @@ export function LiveRoom({
 
   // Share your ETA while navigating to a shared pin, if you're also sharing your location.
   const etaPinId =
-    navActive && navRoute && sharing && live.pins.some((p) => p.id === navRoute.target.pinId && p.visibility === "room")
+    navActive && navRoute && sharing && !approximate && live.pins.some((p) => p.id === navRoute.target.pinId && p.visibility === "room")
       ? navRoute.target.pinId
       : null;
   const navProgress = nav.view.status === "active" ? nav.view.progress : null;
@@ -396,7 +411,7 @@ export function LiveRoom({
       };
       setMySos(sos);
       updatePresence({ sos });
-      navigator.vibrate?.(200);
+      vibrate(200);
       toast.success("SOS sent. Everyone in the room with it open can see where you are.");
     } catch (err) {
       toast.error(isGeolocationError(err) ? geolocationErrorMessage(err) : friendlyError(err));
@@ -432,6 +447,19 @@ export function LiveRoom({
   useEffect(() => {
     updatePresence({ battery: battery ?? undefined });
   }, [battery, updatePresence]);
+  useEffect(() => {
+    updatePresence({ approximate: sharing && approximate ? true : undefined });
+  }, [sharing, approximate, updatePresence]);
+  const approxUsers = useMemo(
+    () =>
+      new Set(
+        Object.entries(live.presence)
+          .filter(([, p]) => p.approximate)
+          .map(([userId]) => userId)
+          .concat(sharing && approximate ? [currentUserId] : []),
+      ),
+    [live.presence, sharing, approximate, currentUserId],
+  );
   const batteries = useMemo(() => {
     const out: Record<string, { level: number; charging: boolean }> = {};
     for (const [userId, p] of Object.entries(live.presence)) if (p.battery) out[userId] = p.battery;
@@ -450,7 +478,7 @@ export function LiveRoom({
         duration: 20_000,
         action: { label: "Show", onClick: () => setFocus({ kind: "member", id: userId, nonce: Date.now() }) },
       });
-      navigator.vibrate?.([300, 150, 300, 150, 300]);
+      vibrate([300, 150, 300, 150, 300]);
     }
     for (const [userId, name] of seenSos.current) {
       if (!current.has(userId)) toast.success(`${name} is no longer sending an SOS`);
@@ -511,6 +539,8 @@ export function LiveRoom({
             timer={activeTimer}
             now={now}
             onTimerChange={changeShareTimer}
+            approximate={approximate}
+            onApproximateChange={changeApproximate}
             onChanged={refresh}
           />
         }
@@ -575,6 +605,7 @@ export function LiveRoom({
             headingTo={headingTo}
             sosUsers={sosUsers}
             batteries={batteries}
+            approxUsers={approxUsers}
             now={now}
             onFocus={(userId) => {
               setFocus({ kind: "member", id: userId, nonce: Date.now() });
@@ -671,7 +702,7 @@ export function LiveRoom({
       )}
 
       {!navActive && !mySos && (
-        <div className="pointer-events-none absolute right-3 bottom-[calc(var(--map-bottom)+9.5rem)] z-20 md:bottom-36">
+        <div className="pointer-events-none absolute right-3 bottom-[calc(var(--map-bottom)+11rem)] z-20 md:bottom-44">
           <SosButton onSend={sendSos} />
         </div>
       )}
@@ -855,4 +886,10 @@ function Overlay({ children, tone }: { children: ReactNode; tone?: "warning" }) 
       {children}
     </p>
   );
+}
+
+/** Vibrates where allowed; browsers block it until the page has been tapped, so check first. */
+function vibrate(pattern: number | number[]) {
+  if (typeof navigator === "undefined" || !navigator.userActivation?.hasBeenActive) return;
+  navigator.vibrate?.(pattern);
 }
