@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { RealtimeChannel } from "@supabase/supabase-js";
+import { etasFromPresence, type EtaShare } from "@/lib/eta";
 import { friendlyError } from "@/lib/errors";
 import {
   fetchLocations,
@@ -23,6 +25,10 @@ export type RoomLive = {
   pins: Pin[];
   /** User ids with the room open right now (Realtime presence). */
   online: ReadonlySet<string>;
+  /** What members navigating somewhere have published (Realtime presence), by user id. */
+  etas: Record<string, EtaShare>;
+  /** Publish (or with null, withdraw) your own ETA. */
+  shareEta: (eta: EtaShare | null) => void;
   status: ChannelStatus;
   /** Set when positions or pins couldn't be loaded (e.g. a migration hasn't been run). */
   loadError: string | null;
@@ -50,6 +56,10 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
   const [locations, setLocations] = useState<Record<string, MemberLocation>>({});
   const [pinsById, setPinsById] = useState<Record<string, Pin>>({});
   const [online, setOnline] = useState<ReadonlySet<string>>(EMPTY_SET);
+  const [etas, setEtas] = useState<Record<string, EtaShare>>({});
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  /** Your current presence payload's ETA, re-sent on every (re)connect. */
+  const myEta = useRef<EtaShare | null>(null);
   const [status, setStatus] = useState<ChannelStatus>("connecting");
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -118,13 +128,17 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
             else setPinsById((prev) => without(prev, parsed.data.id));
           })
           .on("presence", { event: "sync" }, () => {
-            if (!cancelled) setOnline(new Set(Object.keys(channel.presenceState())));
+            if (cancelled) return;
+            const state = channel.presenceState();
+            setOnline(new Set(Object.keys(state)));
+            setEtas(etasFromPresence(state));
           })
           .subscribe((state, err) => {
             if (cancelled) return;
             if (state === "SUBSCRIBED") {
               setStatus("live");
-              void channel.track({ online_at: new Date().toISOString() });
+              channelRef.current = channel;
+              void channel.track(presencePayload(myEta.current));
               void load();
             } else if (state === "CHANNEL_ERROR" || state === "TIMED_OUT") {
               // Realtime keeps retrying on its own; show the map as possibly out of date meanwhile.
@@ -138,9 +152,16 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
 
     return () => {
       cancelled = true;
+      channelRef.current = null;
+      setEtas({});
       close();
     };
   }, [roomId, userId]);
+
+  const shareEta = useCallback((eta: EtaShare | null) => {
+    myEta.current = eta;
+    void channelRef.current?.track(presencePayload(eta));
+  }, []);
 
   const applyPin = useCallback(
     (pin: Pin) => setPinsById((prev) => ({ ...prev, [pin.id]: newerPin(prev[pin.id], pin) })),
@@ -153,5 +174,9 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     [pinsById],
   );
 
-  return { locations, pins, online, status, loadError, applyPin, forgetPin };
+  return { locations, pins, online, etas, shareEta, status, loadError, applyPin, forgetPin };
+}
+
+function presencePayload(eta: EtaShare | null) {
+  return eta ? { online_at: new Date().toISOString(), eta } : { online_at: new Date().toISOString() };
 }

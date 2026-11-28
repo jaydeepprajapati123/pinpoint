@@ -21,7 +21,7 @@ import { formatAccuracy, formatAgo, freshness } from "@/lib/geo/freshness";
 import type { MemberLocation } from "@/lib/locations";
 import { MAP_STYLE_URL } from "@/lib/map-style";
 import type { Pin } from "@/lib/pins";
-import { PinDetails } from "@/components/pins/pin-details";
+import { PinDetails, type OnTheWay } from "@/components/pins/pin-details";
 import { PinMarker } from "@/components/pins/pin-marker";
 import { formatDetour } from "@/lib/stops/client";
 import type { StopSuggestion } from "@/lib/stops/types";
@@ -42,6 +42,8 @@ export type MapPin = {
   isMine: boolean;
   /** Creator, or the room owner for shared pins. */
   canDelete: boolean;
+  /** Members navigating here who share their ETA, soonest first. */
+  onTheWay?: OnTheWay[];
 };
 
 type Selection = { kind: "member" | "pin" | "suggestion"; id: string };
@@ -741,6 +743,7 @@ function RoomMapView({
               authorName={selectedPin.authorName}
               isMine={selectedPin.isMine}
               canDelete={selectedPin.canDelete}
+              onTheWay={selectedPin.onTheWay}
               now={now}
               onEdit={() => onEditPin(selectedPin.pin)}
               onDelete={() => onDeletePin(selectedPin.pin)}

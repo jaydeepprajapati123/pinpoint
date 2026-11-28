@@ -199,8 +199,8 @@ Phases 1–3 make a usable MVP; 4–5 are the navigation layer.
 ## 6. Extra features worth adding
 
 **Safety & awareness**
-- **Live ETA sharing** — "Aarav is 12 min away" for everyone heading to a shared pin.
-- **Arrival / geofence alerts** — notify the room when someone reaches or leaves a pin.
+- ✅ **Live ETA sharing** — "Aarav is 12 min away" for everyone heading to a shared pin. *As built:* sent in Realtime presence while navigating to a shared pin with location sharing on; shown in the member list and the pin popup.
+- ✅ **Arrival / geofence alerts** — notify the room when someone reaches or leaves a pin. *As built:* in-app toasts worked out on each viewer's device (arrive within 60 m, leave beyond 150 m); push notifications still to do.
 - **SOS button** — sends a high-priority alert with exact location to the room.
 - **Battery level & last-seen** next to each member.
 - **Timed sharing** — "share for 1 h / until I arrive", auto-off.

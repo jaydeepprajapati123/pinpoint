@@ -34,6 +34,7 @@ export function NavigationOverlay({
   now,
   following,
   muted,
+  sharingEta = false,
   onToggleMute,
   onRecenter,
   onOverview,
@@ -45,6 +46,8 @@ export function NavigationOverlay({
   now: number;
   following: boolean;
   muted: boolean;
+  /** Your ETA is visible to the room. */
+  sharingEta?: boolean;
   onToggleMute: () => void;
   onRecenter: () => void;
   onOverview: () => void;
@@ -189,6 +192,12 @@ export function NavigationOverlay({
                   </p>
                   <p className="text-sm text-muted-foreground tabular-nums">
                     {formatDistance(progress.remainingM)} · {arrival}
+                    {sharingEta && (
+                      <span className="text-primary" title="The room can see when you'll arrive">
+                        {" "}
+                        · ETA shared
+                      </span>
+                    )}
                   </p>
                 </>
               ) : (
