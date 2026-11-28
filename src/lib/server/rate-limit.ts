@@ -2,7 +2,7 @@ import "server-only";
 import { RateLimiter } from "./memory";
 import type { ServerSession } from "./session";
 
-type Bucket = "directions" | "stops" | "meet";
+type Bucket = "directions" | "stops" | "meet" | "weather";
 
 const fallbacks = new Map<string, RateLimiter>();
 let warned = false;

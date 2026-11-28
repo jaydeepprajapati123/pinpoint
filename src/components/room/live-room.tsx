@@ -12,6 +12,7 @@ import { useNavigation } from "@/hooks/use-navigation";
 import { useArrivalAlerts } from "@/hooks/use-arrival-alerts";
 import { useBattery } from "@/hooks/use-battery";
 import { StopFinder } from "@/components/directions/stop-finder";
+import { WeatherAlongRoute } from "@/components/directions/weather-along-route";
 import { RoomMap, type MapFocus, type MapPerson, type MapPin } from "@/components/map/room-map-loader";
 import type { MapInsets } from "@/components/map/room-map";
 import { roomPath } from "@/lib/room-code";
@@ -575,6 +576,13 @@ export function LiveRoom({
               onRemoveStop={directions.removeStop}
               onStart={startNavigation}
             >
+              {ready && (
+                <WeatherAlongRoute
+                  coordinates={ready.route.coordinates}
+                  durationS={ready.route.durationS}
+                  nonce={ready.nonce}
+                />
+              )}
               {ready && (
                 <StopFinder
                   state={finder.state}
