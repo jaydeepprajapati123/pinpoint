@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { etaShareSchema, type EtaShare } from "@/lib/eta";
+import { TRAVEL_MODES } from "@/lib/routing/types";
 
 /**
  * Extra, short-lived things a member publishes in their Realtime presence alongside "I'm online".
@@ -23,7 +24,16 @@ export const batterySchema = z.object({
 });
 export type BatteryInfo = z.infer<typeof batterySchema>;
 
+/** Leading a convoy to a shared pin; others can join. */
+export const convoySchema = z.object({
+  pinId: z.string().min(1),
+  mode: z.enum(TRAVEL_MODES),
+  startedAt: z.number().finite(),
+});
+export type ConvoyLead = z.infer<typeof convoySchema>;
+
 export type PresenceExtras = {
+  convoy?: ConvoyLead;
   eta?: EtaShare;
   sos?: SosAlert;
   battery?: BatteryInfo;
@@ -38,6 +48,7 @@ const metaSchema = z.object({
   sos: optional(sosSchema),
   battery: optional(batterySchema),
   approximate: optional(z.boolean()),
+  convoy: optional(convoySchema),
 });
 
 /**
@@ -51,7 +62,8 @@ export function parsePresence(state: Record<string, unknown[]>): Record<string, 
     for (const meta of metas) {
       const parsed = metaSchema.safeParse(meta ?? {});
       if (!parsed.success) continue;
-      const { eta, sos, battery, approximate } = parsed.data;
+      const { eta, sos, battery, approximate, convoy } = parsed.data;
+      if (convoy && (!merged.convoy || convoy.startedAt > merged.convoy.startedAt)) merged.convoy = convoy;
       if (eta && (!merged.eta || eta.sentAt > merged.eta.sentAt)) merged.eta = eta;
       if (sos && (!merged.sos || sos.at > merged.sos.at)) merged.sos = sos;
       if (battery) merged.battery = battery;

@@ -25,6 +25,7 @@ import { useLocationSharing } from "@/hooks/use-location-sharing";
 import { useNow } from "@/hooks/use-now";
 import { useRoomChannel } from "@/hooks/use-room-channel";
 import { deleteMessage, sendMessage } from "@/lib/chat";
+import { stragglers } from "@/lib/convoy";
 import { addReaction, removeReaction, summarizeReactions } from "@/lib/reactions";
 import { freshEtas, shouldResendEta, type EtaShare } from "@/lib/eta";
 import { loadApproximate, saveApproximate } from "@/lib/geo/approximate";
@@ -32,7 +33,7 @@ import { loadShareTimer, saveShareTimer, shareTimerExpired, type ShareTimer } fr
 import { friendlyError } from "@/lib/errors";
 import { freshness } from "@/lib/geo/freshness";
 import { geolocationErrorMessage, getCurrentPosition, isGeolocationError } from "@/lib/geo/geolocation";
-import type { SosAlert } from "@/lib/presence";
+import type { ConvoyLead, SosAlert } from "@/lib/presence";
 import { setSharing, type MemberLocation } from "@/lib/locations";
 import { createPin, deletePin, PIN_TITLE_MAX, updatePin, type Pin } from "@/lib/pins";
 import { MAX_VIA } from "@/lib/routing/types";
@@ -44,6 +45,7 @@ import { cn } from "@/lib/utils";
 import { BottomSheet, useIsDesktop, type SheetSnap } from "./bottom-sheet";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ChatButton, ChatPanel } from "./chat-panel";
+import { ConvoyInvites, ConvoyLeadToggle, type ConvoyInvite } from "./convoy";
 import { MeetingPoint } from "./meeting-point";
 import { PollsSection } from "./polls-section";
 import { MemberList } from "./member-list";
@@ -70,6 +72,7 @@ export function LiveRoom({
   const isGuest = auth.status === "ready" && auth.account?.isGuest === true;
   const sharing = members.find((m) => m.user_id === currentUserId)?.is_sharing ?? false;
   const live = useRoomChannel(room.id, currentUserId);
+  const { updatePresence } = live;
   const now = useNow(1000);
   const [focus, setFocus] = useState<MapFocus>(null);
   const [placing, setPlacing] = useState(false);
@@ -370,6 +373,61 @@ export function LiveRoom({
     shareEta(next);
   }, [etaPinId, navProgress, directions.mode, shareEta]);
 
+  // Convoy: lead the room to the pin you're navigating to. Published only while your ETA is shared.
+  const [leadConvoy, setLeadConvoy] = useState(false);
+  if (leadConvoy && directions.state.status === "idle") setLeadConvoy(false);
+  const convoyStartedAt = useRef(0);
+  const convoyKey = leadConvoy && etaPinId ? `${etaPinId}|${directions.mode}` : null;
+  useEffect(() => {
+    if (!convoyKey) {
+      convoyStartedAt.current = 0;
+      updatePresence({ convoy: undefined });
+      return;
+    }
+    if (!convoyStartedAt.current) convoyStartedAt.current = Date.now();
+    const [pinId, mode] = convoyKey.split("|") as [string, ConvoyLead["mode"]];
+    updatePresence({ convoy: { pinId, mode, startedAt: convoyStartedAt.current } });
+  }, [convoyKey, updatePresence]);
+
+  // As leader: warn when someone heading to the same pin falls 5+ min behind (at most every 5 min each).
+  const behindAlerted = useRef(new Map<string, number>());
+  useEffect(() => {
+    if (!convoyKey || !sentEta.current) return;
+    const at = Date.now();
+    for (const { userId, lagS } of stragglers(currentUserId, { ...etas, [currentUserId]: sentEta.current })) {
+      if (at - (behindAlerted.current.get(userId) ?? 0) < 5 * 60_000) continue;
+      behindAlerted.current.set(userId, at);
+      toast.warning(`${authorName(userId)} is falling behind (about ${Math.round(lagS / 60)} min)`);
+    }
+  }, [convoyKey, etas, currentUserId, authorName]);
+
+  // Invitations to other members' convoys, unless you're already heading there or dismissed them.
+  const [dismissedConvoys, setDismissedConvoys] = useState<ReadonlySet<string>>(new Set());
+  const convoyInvites = useMemo<ConvoyInvite[]>(
+    () =>
+      members.flatMap((m) => {
+        if (m.user_id === currentUserId) return [];
+        const convoy = live.presence[m.user_id]?.convoy;
+        const pin = convoy && live.pins.find((p) => p.id === convoy.pinId);
+        if (!convoy || !pin || directionsPinId === pin.id) return [];
+        if (dismissedConvoys.has(`${m.user_id}:${convoy.startedAt}`)) return [];
+        return [{ userId: m.user_id, leaderName: m.profile?.display_name ?? "Someone", pinTitle: pin.title }];
+      }),
+    [members, live.presence, live.pins, currentUserId, directionsPinId, dismissedConvoys],
+  );
+  const joinConvoy = (leaderId: string) => {
+    const convoy = live.presence[leaderId]?.convoy;
+    const pin = convoy && live.pins.find((p) => p.id === convoy.pinId);
+    if (!convoy || !pin) return;
+    directions.start({ pinId: pin.id, title: pin.title, lat: pin.lat, lng: pin.lng }, convoy.mode);
+    setSnap("peek");
+    toast(
+      sharing
+        ? `Joined ${authorName(leaderId)}'s convoy. Press Start to navigate; they'll see your ETA.`
+        : `Joined ${authorName(leaderId)}'s convoy. Share your location so they can see your ETA.`,
+    );
+  };
+
   // Timed sharing: turn sharing off when the chosen time runs out, or on arrival.
   const [shareTimer, setShareTimer] = useState<ShareTimer>(() =>
     typeof window === "undefined" ? null : loadShareTimer(room.id),
@@ -411,7 +469,6 @@ export function LiveRoom({
 
   // SOS: your exact position goes into presence until you say you're safe; refreshed every 30 s.
   const [mySos, setMySos] = useState<SosAlert | null>(null);
-  const { updatePresence } = live;
   const sendSos = async () => {
     try {
       const { coords } = await getCurrentPosition();
@@ -643,6 +700,23 @@ export function LiveRoom({
               onStart={startNavigation}
             >
               {ready && (
+                <ConvoyLeadToggle
+                  available={live.pins.some((p) => p.id === ready.target.pinId && p.visibility === "room") && sharing && !approximate}
+                  reason={
+                    !live.pins.some((p) => p.id === ready.target.pinId && p.visibility === "room")
+                      ? "Only for pins shared with the room."
+                      : !sharing
+                        ? "Turn on location sharing to lead a convoy."
+                        : "Switch to exact location sharing to lead a convoy."
+                  }
+                  leading={leadConvoy}
+                  onToggle={(on) => {
+                    setLeadConvoy(on);
+                    if (on) toast("The room will be invited when you start navigating.");
+                  }}
+                />
+              )}
+              {ready && (
                 <WeatherAlongRoute
                   coordinates={ready.route.coordinates}
                   durationS={ready.route.durationS}
@@ -865,6 +939,14 @@ export function LiveRoom({
               </Button>
             </div>
           )}
+          <ConvoyInvites
+            invites={convoyInvites}
+            onJoin={joinConvoy}
+            onDismiss={(userId) => {
+              const startedAt = live.presence[userId]?.convoy?.startedAt;
+              setDismissedConvoys((prev) => new Set(prev).add(`${userId}:${startedAt}`));
+            }}
+          />
           {live.loadError && <Overlay tone="warning">{live.loadError}</Overlay>}
           {live.status === "offline" && (
             <Overlay>
