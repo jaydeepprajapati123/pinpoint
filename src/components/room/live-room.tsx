@@ -40,6 +40,7 @@ import type { Room } from "@/lib/supabase/database.types";
 import { cn } from "@/lib/utils";
 import { BottomSheet, useIsDesktop, type SheetSnap } from "./bottom-sheet";
 import { ConfirmDialog } from "./confirm-dialog";
+import { MeetingPoint } from "./meeting-point";
 import { MemberList } from "./member-list";
 import { RoomHeader } from "./room-header";
 import { ShareToggle } from "./share-toggle";
@@ -612,6 +613,32 @@ export function LiveRoom({
               if (!isDesktop) setSnap("half");
             }}
           />
+          {directions.state.status === "idle" && people.length >= 2 && (
+            <MeetingPoint
+              people={people.map((p) => ({ userId: p.userId, name: p.isMe ? "you" : p.name, lat: p.location.lat, lng: p.location.lng }))}
+              onPin={async (place, category) => {
+                try {
+                  const pin = await createPin(
+                    room.id,
+                    { lat: place.lat, lng: place.lng },
+                    {
+                      title: place.name.slice(0, PIN_TITLE_MAX),
+                      message: "Meeting point: about the same distance for everyone.",
+                      icon: category === "coffee" ? "coffee" : "food",
+                      color: "#14b8a6",
+                      visibility: "room",
+                    },
+                  );
+                  live.applyPin(pin);
+                  setFocus({ kind: "pin", id: pin.id, nonce: Date.now() });
+                  if (!isDesktop) setSnap("half");
+                  toast.success(`Pinned ${pin.title} for everyone.`);
+                } catch (err) {
+                  toast.error(friendlyError(err));
+                }
+              }}
+            />
+          )}
           <PinList
             pins={live.pins}
             currentUserId={currentUserId}
