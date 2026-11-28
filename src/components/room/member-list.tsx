@@ -20,6 +20,7 @@ export function MemberList({
   locations,
   online,
   headingTo = {},
+  sosUsers,
   now,
   onFocus,
 }: {
@@ -31,6 +32,8 @@ export function MemberList({
   online: ReadonlySet<string>;
   /** Where members sharing an ETA are heading, by user id. */
   headingTo?: Record<string, { title: string; arriveAt: number }>;
+  /** Members with an active SOS. */
+  sosUsers?: ReadonlySet<string>;
   now: number;
   /** Show this member on the map. */
   onFocus: (userId: string) => void;
@@ -83,6 +86,9 @@ export function MemberList({
                   </span>
                 )}
               </span>
+              {sosUsers?.has(member.user_id) && (
+                <Badge className="rounded-full bg-red-600 text-white">SOS</Badge>
+              )}
               {status.live && (
                 <Badge className="rounded-full bg-live/15 text-[color-mix(in_oklch,var(--live),black_25%)] dark:text-live">
                   Live

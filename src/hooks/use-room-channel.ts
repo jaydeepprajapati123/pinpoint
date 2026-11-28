@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { etasFromPresence, type EtaShare } from "@/lib/eta";
+import type { EtaShare } from "@/lib/eta";
+import { parsePresence, type PresenceExtras } from "@/lib/presence";
 import { friendlyError } from "@/lib/errors";
 import {
   fetchLocations,
@@ -25,10 +26,14 @@ export type RoomLive = {
   pins: Pin[];
   /** User ids with the room open right now (Realtime presence). */
   online: ReadonlySet<string>;
-  /** What members navigating somewhere have published (Realtime presence), by user id. */
+  /** What members publish in Realtime presence (ETA, SOS, battery…), by user id. */
+  presence: Record<string, PresenceExtras>;
+  /** What members navigating somewhere have published, by user id. */
   etas: Record<string, EtaShare>;
   /** Publish (or with null, withdraw) your own ETA. */
   shareEta: (eta: EtaShare | null) => void;
+  /** Change your own published extras; `undefined` values withdraw that item. */
+  updatePresence: (patch: Partial<PresenceExtras>) => void;
   status: ChannelStatus;
   /** Set when positions or pins couldn't be loaded (e.g. a migration hasn't been run). */
   loadError: string | null;
@@ -56,10 +61,10 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
   const [locations, setLocations] = useState<Record<string, MemberLocation>>({});
   const [pinsById, setPinsById] = useState<Record<string, Pin>>({});
   const [online, setOnline] = useState<ReadonlySet<string>>(EMPTY_SET);
-  const [etas, setEtas] = useState<Record<string, EtaShare>>({});
+  const [presence, setPresence] = useState<Record<string, PresenceExtras>>({});
   const channelRef = useRef<RealtimeChannel | null>(null);
-  /** Your current presence payload's ETA, re-sent on every (re)connect. */
-  const myEta = useRef<EtaShare | null>(null);
+  /** Your current presence extras, re-sent on every (re)connect. */
+  const mine = useRef<PresenceExtras>({});
   const [status, setStatus] = useState<ChannelStatus>("connecting");
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -131,14 +136,14 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
             if (cancelled) return;
             const state = channel.presenceState();
             setOnline(new Set(Object.keys(state)));
-            setEtas(etasFromPresence(state));
+            setPresence(parsePresence(state));
           })
           .subscribe((state, err) => {
             if (cancelled) return;
             if (state === "SUBSCRIBED") {
               setStatus("live");
               channelRef.current = channel;
-              void channel.track(presencePayload(myEta.current));
+              void channel.track(presencePayload(mine.current));
               void load();
             } else if (state === "CHANNEL_ERROR" || state === "TIMED_OUT") {
               // Realtime keeps retrying on its own; show the map as possibly out of date meanwhile.
@@ -153,15 +158,24 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     return () => {
       cancelled = true;
       channelRef.current = null;
-      setEtas({});
+      setPresence({});
       close();
     };
   }, [roomId, userId]);
 
-  const shareEta = useCallback((eta: EtaShare | null) => {
-    myEta.current = eta;
-    void channelRef.current?.track(presencePayload(eta));
+  const updatePresence = useCallback((patch: Partial<PresenceExtras>) => {
+    const next: PresenceExtras = { ...mine.current, ...patch };
+    for (const k of Object.keys(next) as (keyof PresenceExtras)[]) if (next[k] === undefined) delete next[k];
+    mine.current = next;
+    void channelRef.current?.track(presencePayload(next));
   }, []);
+  const shareEta = useCallback((eta: EtaShare | null) => updatePresence({ eta: eta ?? undefined }), [updatePresence]);
+
+  const etas = useMemo(() => {
+    const out: Record<string, EtaShare> = {};
+    for (const [userId, p] of Object.entries(presence)) if (p.eta) out[userId] = p.eta;
+    return out;
+  }, [presence]);
 
   const applyPin = useCallback(
     (pin: Pin) => setPinsById((prev) => ({ ...prev, [pin.id]: newerPin(prev[pin.id], pin) })),
@@ -174,9 +188,9 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     [pinsById],
   );
 
-  return { locations, pins, online, etas, shareEta, status, loadError, applyPin, forgetPin };
+  return { locations, pins, online, presence, etas, shareEta, updatePresence, status, loadError, applyPin, forgetPin };
 }
 
-function presencePayload(eta: EtaShare | null) {
-  return eta ? { online_at: new Date().toISOString(), eta } : { online_at: new Date().toISOString() };
+function presencePayload(extras: PresenceExtras) {
+  return { online_at: new Date().toISOString(), ...extras };
 }
