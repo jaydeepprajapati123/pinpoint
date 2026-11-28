@@ -45,6 +45,7 @@ import { BottomSheet, useIsDesktop, type SheetSnap } from "./bottom-sheet";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ChatButton, ChatPanel } from "./chat-panel";
 import { MeetingPoint } from "./meeting-point";
+import { PollsSection } from "./polls-section";
 import { MemberList } from "./member-list";
 import { RoomHeader } from "./room-header";
 import { ShareToggle } from "./share-toggle";
@@ -530,6 +531,21 @@ export function LiveRoom({
       });
     }
   }, [live.messages, currentUserId, chatOpen, authorName]);
+  // Announce polls other people start while you're here.
+  const knownPolls = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!live.pollsLoaded) return;
+    if (knownPolls.current === null) {
+      knownPolls.current = new Set(live.polls.map((p) => p.id));
+      return;
+    }
+    for (const p of live.polls) {
+      if (knownPolls.current.has(p.id)) continue;
+      knownPolls.current.add(p.id);
+      if (p.owner_id !== currentUserId) toast(`${authorName(p.owner_id)} started a poll: ${p.question}`);
+    }
+  }, [live.polls, live.pollsLoaded, currentUserId, authorName]);
+
   const chatAuthor = useCallback(
     (userId: string) => {
       const m = members.find((x) => x.user_id === userId);
@@ -694,6 +710,21 @@ export function LiveRoom({
                 } catch (err) {
                   toast.error(friendlyError(err));
                 }
+              }}
+            />
+          )}
+          {live.pollsAvailable && (
+            <PollsSection
+              roomId={room.id}
+              polls={live.polls}
+              pins={live.pins}
+              currentUserId={currentUserId}
+              isOwner={isOwner}
+              nameOf={authorName}
+              onChanged={live.reloadPolls}
+              onFocusPin={(pinId) => {
+                setFocus({ kind: "pin", id: pinId, nonce: Date.now() });
+                if (!isDesktop) setSnap("half");
               }}
             />
           )}

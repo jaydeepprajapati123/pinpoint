@@ -565,4 +565,44 @@ await rejects(
   ok("reactions go away with their pin");
 }
 
+// --- Polls (20261128030000_polls.sql) ---
+{
+  const r = (await as(A, `select * from create_room('Polls')`)).rows[0];
+  await as(B, `select join_room($1)`, [r.code]);
+  const pin = async (uid, vis = "room") =>
+    (await as(uid, `insert into pins (room_id, lat, lng, title, visibility) values ($1, 1, 1, 'P', $2) returning id`, [r.id, vis])).rows[0].id;
+  const p1 = await pin(A), p2 = await pin(B), p3 = await pin(A), priv = await pin(A, "private");
+  const poll = (await as(B, `insert into polls (room_id, question, pin_ids) values ($1, ' Dinner? ', $2) returning *`, [r.id, [p1, p2]])).rows[0];
+  assert.equal(poll.question, "Dinner?");
+  assert.equal(poll.owner_id, B);
+  ok("members create polls over shared pins");
+  await rejects(as(B, `insert into polls (room_id, question, pin_ids) values ($1, 'x', $2)`, [r.id, [p1, priv]]), /poll_bad_options/, "private pins can't be options");
+  await rejects(as(B, `insert into polls (room_id, question, pin_ids) values ($1, 'x', $2)`, [r.id, [p1, p1]]), /poll_duplicate_options/, "options must be distinct");
+  await rejects(as(B, `insert into polls (room_id, question, pin_ids) values ($1, 'x', $2)`, [r.id, [p1]]), /check constraint|violates/, "at least two options");
+  await rejects(as(C, `insert into polls (room_id, question, pin_ids) values ($1, 'x', $2)`, [r.id, [p1, p2]]), /row-level security|violates|poll_bad/, "non-members can't create polls");
+  await as(A, `insert into poll_votes (poll_id, pin_id) values ($1, $2)`, [poll.id, p1]);
+  await as(B, `insert into poll_votes (poll_id, pin_id) values ($1, $2)`, [poll.id, p1]);
+  await as(B, `update poll_votes set pin_id = $2 where poll_id = $1 and user_id = $3`, [poll.id, p2, B]);
+  const votes = (await as(A, `select user_id, pin_id, room_id from poll_votes where poll_id = $1 order by user_id`, [poll.id])).rows;
+  assert.deepEqual(votes.map((v) => [v.user_id, v.pin_id]), [[A, p1], [B, p2]]);
+  assert.equal(votes[0].room_id, r.id);
+  ok("one vote each, changeable");
+  await rejects(as(A, `insert into poll_votes (poll_id, pin_id) values ($1, $2)`, [poll.id, p2]), /duplicate key|unique/, "can't vote twice");
+  await rejects(as(B, `update poll_votes set pin_id = $2 where poll_id = $1 and user_id = $3`, [poll.id, p3, B]), /poll_bad_option/, "votes must be for an option");
+  assert.equal((await as(A, `update poll_votes set pin_id = $2 where poll_id = $1 and user_id = $3 returning *`, [poll.id, p1, B])).rows.length, 0);
+  ok("you can't change someone else's vote");
+  assert.equal((await as(C, `select * from poll_votes where poll_id = $1`, [poll.id])).rows.length, 0);
+  ok("non-members can't see votes");
+  const changes = await db.query(`select count(*)::int as n from realtime.messages where topic = $1 and event = 'poll_changed'`, [`room:${r.id}`]);
+  assert.ok(changes.rows[0].n >= 4);
+  ok("poll changes are broadcast");
+  await rejects(as(C, `select set_poll_closed($1, true)`, [poll.id]), /not_poll_owner/, "outsiders can't close a poll");
+  await as(A, `select set_poll_closed($1, true)`, [poll.id]);
+  await rejects(as(A, `update poll_votes set pin_id = $2 where poll_id = $1 and user_id = $3`, [poll.id, p2, A]), /poll_closed/, "no voting once closed (room owner closed it)");
+  await rejects(as(B, `update polls set is_closed = false where id = $1`, [poll.id]), /permission denied/, "polls can't be edited directly");
+  assert.equal((await as(A, `delete from polls where id = $1 returning id`, [poll.id])).rows.length, 1);
+  assert.equal((await db.query(`select count(*)::int as n from poll_votes where poll_id = $1`, [poll.id])).rows[0].n, 0);
+  ok("room owner can delete a poll; its votes go with it");
+}
+
 console.log("\nALL SQL TESTS PASSED");

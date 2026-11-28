@@ -10,6 +10,7 @@ import {
   type ChatMessage,
 } from "@/lib/chat";
 import type { EtaShare } from "@/lib/eta";
+import { fetchPolls, pollChangedSchema, type Poll } from "@/lib/polls";
 import { fetchReactions, reactionKey, reactionSchema, type Reaction } from "@/lib/reactions";
 import { parsePresence, type PresenceExtras } from "@/lib/presence";
 import { friendlyError } from "@/lib/errors";
@@ -49,6 +50,14 @@ export type RoomLive = {
   reactionsAvailable: boolean;
   /** Apply your own reaction change right away. */
   applyReaction: (reaction: Reaction, on: boolean) => void;
+  /** The room's polls, newest first. */
+  polls: Poll[];
+  /** False when polls aren't set up in the database (migration not run). */
+  pollsAvailable: boolean;
+  /** True once polls have been loaded at least once. */
+  pollsLoaded: boolean;
+  /** Reload polls now (after your own vote or change). */
+  reloadPolls: () => void;
   /** Room chat, oldest first. */
   messages: ChatMessage[];
   /** False when chat isn't set up in the database (migration not run). */
@@ -85,6 +94,10 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
   const [presence, setPresence] = useState<Record<string, PresenceExtras>>({});
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [reactionsByKey, setReactionsByKey] = useState<Record<string, Reaction>>({});
+  const [polls, setPolls] = useState<Poll[]>([]);
+  const [pollsAvailable, setPollsAvailable] = useState(true);
+  const [pollsLoaded, setPollsLoaded] = useState(false);
+  const reloadPollsRef = useRef<() => void>(() => {});
   const [reactionsAvailable, setReactionsAvailable] = useState(true);
   const [chatAvailable, setChatAvailable] = useState(true);
   const channelRef = useRef<RealtimeChannel | null>(null);
@@ -145,8 +158,28 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       }
     };
 
+    // Polls change in several tables; a change notice just triggers a (coalesced) reload.
+    let pollTimer: number | undefined;
+    const loadPolls = async () => {
+      try {
+        const rows = await fetchPolls(roomId);
+        if (cancelled) return;
+        setPolls(rows);
+        setPollsAvailable(true);
+        setPollsLoaded(true);
+      } catch {
+        if (!cancelled) setPollsAvailable(false);
+      }
+    };
+    const schedulePolls = () => {
+      window.clearTimeout(pollTimer);
+      pollTimer = window.setTimeout(() => void loadPolls(), 250);
+    };
+    reloadPollsRef.current = schedulePolls;
+
     const load = async () => {
       void loadMessages();
+      void loadPolls();
       void loadReactions();
       const results = await Promise.allSettled([loadLocations(), loadPins()]);
       if (cancelled) return;
@@ -190,6 +223,9 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
             const parsed = reactionSchema.safeParse(payload);
             if (parsed.success) setReactionsByKey((prev) => without(prev, reactionKey(parsed.data)));
           })
+          .on("broadcast", { event: "poll_changed" }, ({ payload }) => {
+            if (pollChangedSchema.safeParse(payload).success) schedulePolls();
+          })
           .on("broadcast", { event: "message" }, ({ payload }) => {
             const parsed = messageRowSchema.safeParse(payload);
             if (parsed.success) setMessages((prev) => mergeMessages(prev, [parsed.data]));
@@ -227,6 +263,10 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       setPresence({});
       setMessages([]);
       setReactionsByKey({});
+      setPolls([]);
+      setPollsLoaded(false);
+      window.clearTimeout(pollTimer);
+      reloadPollsRef.current = () => {};
       close();
     };
   }, [roomId, userId]);
@@ -269,6 +309,8 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     [reactionsByKey, pinsById],
   );
 
+  const reloadPolls = useCallback(() => reloadPollsRef.current(), []);
+
   const applyMessage = useCallback((message: ChatMessage) => setMessages((prev) => mergeMessages(prev, [message])), []);
   const forgetMessage = useCallback((id: string) => setMessages((prev) => prev.filter((m) => m.id !== id)), []);
 
@@ -283,6 +325,10 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     reactions,
     reactionsAvailable,
     applyReaction,
+    polls,
+    pollsAvailable,
+    pollsLoaded,
+    reloadPolls,
     messages,
     chatAvailable,
     applyMessage,
