@@ -16,7 +16,7 @@ export function PinList({
 }) {
   return (
     <section className="flex flex-col gap-2" aria-labelledby="pins-heading">
-      <h2 id="pins-heading" className="px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+      <h2 id="pins-heading" className="px-1 text-[15px] font-semibold tracking-tight text-foreground">
         Pins · {pins.length}
       </h2>
       {pins.length === 0 ? (
@@ -24,13 +24,13 @@ export function PinList({
           Right-click or long-press the map, or use <span className="font-medium">Add pin</span>, to mark a place.
         </p>
       ) : (
-        <ul className="flex flex-col overflow-hidden rounded-2xl border bg-card">
+        <ul className="flex flex-col overflow-hidden rounded-3xl bg-muted/60 py-1">
           {pins.map((pin) => (
-            <li key={pin.id} className="border-b px-2 last:border-b-0">
+            <li key={pin.id} className="px-1">
               <button
                 type="button"
                 onClick={() => onFocus(pin.id)}
-                className="flex w-full items-center gap-3 rounded-xl px-1.5 py-2.5 text-left hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                className="flex w-full items-center gap-3 rounded-2xl px-1.5 py-2.5 text-left hover:bg-card focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
                 title="Show on the map"
               >
                 <span

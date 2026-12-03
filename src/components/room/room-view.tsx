@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
+import { LoginPanel } from "@/components/auth/login-panel";
 import { NameForm } from "@/components/auth/name-form";
 import { JoinRoomForm } from "@/components/home/join-room-form";
 import { SetupNotice } from "@/components/setup-notice";
@@ -59,20 +60,16 @@ export function RoomView({ code: rawCode }: { code: string }) {
           <CardHeader>
             <CardTitle>You&apos;re invited to a room</CardTitle>
             <CardDescription>
-              Room code <span className="font-mono">{formatRoomCode(code)}</span>. Enter your name to join.
+              Room code <span className="font-mono">{formatRoomCode(code)}</span>.{" "}
+              {auth.userId ? "Tell the group what to call you." : "Sign in or join as a guest."}
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4">
-            <NameForm submitLabel="Join" />
-            <p className="text-sm text-muted-foreground">
-              Have a saved account?{" "}
-              <Link
-                href={`/sign-in?next=${encodeURIComponent(roomPath(code))}`}
-                className="font-medium text-foreground underline underline-offset-4"
-              >
-                Sign in to join
-              </Link>
-            </p>
+            {auth.userId ? (
+              <NameForm submitLabel="Join" initialName={auth.account?.suggestedName ?? ""} />
+            ) : (
+              <LoginPanel next={roomPath(code)} guestLabel="Join as guest" />
+            )}
           </CardContent>
         </Card>
       </Centered>

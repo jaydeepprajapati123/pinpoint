@@ -57,8 +57,8 @@ export function PollsSection({
   return (
     <section className="flex flex-col gap-2" aria-labelledby="polls-heading">
       <div className="flex items-center justify-between px-1">
-        <h2 id="polls-heading" className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          <Vote className="size-3.5" aria-hidden /> Polls{open.length > 0 && ` · ${open.length}`}
+        <h2 id="polls-heading" className="flex items-center gap-1.5 text-[15px] font-semibold tracking-tight text-foreground">
+          <Vote className="size-4 text-primary" aria-hidden /> Polls{open.length > 0 && ` · ${open.length}`}
         </h2>
         <Button
           size="sm"
@@ -143,7 +143,7 @@ function PollCard({
   };
 
   return (
-    <article className={cn("flex flex-col gap-2 rounded-2xl border bg-card p-3", poll.is_closed && "opacity-80")}>
+    <article className={cn("flex flex-col gap-2 rounded-3xl bg-muted/60 p-3", poll.is_closed && "opacity-80")}>
       <header className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-semibold break-words">{poll.question}</h3>

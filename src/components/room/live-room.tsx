@@ -1,13 +1,14 @@
 "use client";
 
 import { CloudOff, MapPinPlus, MapPinned, X } from "lucide-react";
+import { ActionDock } from "./action-dock";
 import { MemberAvatar } from "@/components/member-avatar";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { GuestOwnerBanner } from "@/components/account/guest-nudges";
 import { useAuth } from "@/components/auth/auth-provider";
 import { DirectionsPanel, DirectionsPeek } from "@/components/directions/directions-panel";
-import { NAV_FOOTER_HEIGHT, NavigationOverlay } from "@/components/navigation/navigation-overlay";
+import { NAV_FOOTER_HEIGHT, NavigationOverlay, type ConvoyStatus } from "@/components/navigation/navigation-overlay";
 import { useNavigation } from "@/hooks/use-navigation";
 import { useArrivalAlerts } from "@/hooks/use-arrival-alerts";
 import { useBattery } from "@/hooks/use-battery";
@@ -44,7 +45,7 @@ import type { Room } from "@/lib/supabase/database.types";
 import { cn } from "@/lib/utils";
 import { BottomSheet, useIsDesktop, type SheetSnap } from "./bottom-sheet";
 import { ConfirmDialog } from "./confirm-dialog";
-import { ChatButton, ChatPanel } from "./chat-panel";
+import { ChatPanel } from "./chat-panel";
 import { ConvoyInvites, ConvoyLeadToggle, type ConvoyInvite } from "./convoy";
 import { MeetingPoint } from "./meeting-point";
 import { PollsSection } from "./polls-section";
@@ -627,7 +628,44 @@ export function LiveRoom({
     setSnap("peek");
   };
 
-  const mapPeople = useMemo(() => (navActive ? people.filter((p) => !p.isMe) : people), [navActive, people]);
+  // Road Mode: where you are relative to the convoy you lead or follow.
+  const convoyStatus = useMemo<ConvoyStatus | null>(() => {
+    if (!navRoute || !navProgress) return null;
+    const pinId = navRoute.target.pinId;
+    const mine = navProgress.remainingM;
+    const who = (userId: string) => {
+      const m = members.find((x) => x.user_id === userId);
+      return { name: m?.profile?.display_name ?? "Someone", color: m?.profile?.avatar_color ?? FALLBACK_COLOR };
+    };
+    if (convoyKey) {
+      const last = Object.entries(etas)
+        .filter(([, e]) => e.pinId === pinId)
+        .map(([userId, e]) => ({ userId, behindM: e.remainingM - mine }))
+        .sort((a, b) => b.behindM - a.behindM)[0];
+      return { role: "leading", other: last ? who(last.userId) : null, gapM: last ? -last.behindM : null };
+    }
+    const leader = members.find(
+      (m) => m.user_id !== currentUserId && live.presence[m.user_id]?.convoy?.pinId === pinId,
+    );
+    if (!leader) return null;
+    const eta = etas[leader.user_id];
+    return {
+      role: "following",
+      other: who(leader.user_id),
+      gapM: eta && eta.pinId === pinId ? mine - eta.remainingM : null,
+    };
+  }, [navRoute, navProgress, convoyKey, etas, members, currentUserId, live.presence]);
+
+  const mapPeople = useMemo(
+    () =>
+      (navActive ? people.filter((p) => !p.isMe) : people).map((p) => ({
+        ...p,
+        battery: batteries[p.userId],
+        sos: sosUsers.has(p.userId),
+        approximate: approxUsers.has(p.userId),
+      })),
+    [navActive, people, batteries, sosUsers, approxUsers],
+  );
 
   const insets = useMemo<MapInsets>(
     () =>
@@ -669,21 +707,21 @@ export function LiveRoom({
             onChanged={refresh}
           />
         }
-        addPin={
-          <Button
-            variant="secondary"
-            className="h-12 shrink-0 rounded-2xl px-4"
-            onClick={() => {
-              setPlacing(true);
-              setSnap("peek");
-            }}
-            disabled={placing}
-          >
-            <MapPinPlus className="size-5" /> Add pin
-          </Button>
-        }
       />
     );
+
+  const dock = (
+    <ActionDock
+      unread={unread}
+      placing={placing}
+      onChat={() => setChatOpen(true)}
+      onAddPin={() => {
+        setPlacing(true);
+        setSnap("peek");
+      }}
+      sos={!mySos ? <SosButton docked onSend={sendSos} /> : null}
+    />
+  );
 
   const panelBody = (
     <>
@@ -755,6 +793,8 @@ export function LiveRoom({
             sosUsers={sosUsers}
             batteries={batteries}
             approxUsers={approxUsers}
+            myPosition={myPosition}
+            places={live.pins}
             now={now}
             onFocus={(userId) => {
               setFocus({ kind: "member", id: userId, nonce: Date.now() });
@@ -875,6 +915,7 @@ export function LiveRoom({
         room={room}
         isOwner={isOwner}
         memberCount={members.length}
+        liveCount={liveCount}
         hidden={navActive}
         avatars={<AvatarStack members={members} />}
       />
@@ -883,7 +924,7 @@ export function LiveRoom({
         <div
           className={cn(
             "pointer-events-none absolute inset-x-0 z-30 flex flex-col items-center gap-1.5 px-3 md:items-start md:pl-[calc(432px+0.5rem)] md:pr-20",
-            navActive ? "top-[calc(max(0.75rem,env(safe-area-inset-top))+8.5rem)]" : "top-[calc(max(0.75rem,env(safe-area-inset-top))+3.5rem)]",
+            navActive ? "top-[calc(max(0.75rem,env(safe-area-inset-top))+12rem)]" : "top-[calc(max(0.75rem,env(safe-area-inset-top))+3.5rem)]",
           )}
         >
           {mySos && <MySosBanner sos={mySos} now={now} onCancel={cancelSos} />}
@@ -896,13 +937,6 @@ export function LiveRoom({
               if (!isDesktop) setSnap("peek");
             }}
           />
-        </div>
-      )}
-
-      {!navActive && (
-        <div className="pointer-events-none absolute right-3 bottom-[calc(var(--map-bottom)+11rem)] z-20 flex flex-col items-end gap-2 md:bottom-44">
-          {!chatOpen && <ChatButton unread={unread} onClick={() => setChatOpen(true)} />}
-          {!mySos && <SosButton onSend={sendSos} />}
         </div>
       )}
 
@@ -966,6 +1000,20 @@ export function LiveRoom({
           following={following}
           muted={nav.muted}
           sharingEta={etaPinId !== null}
+          convoy={convoyStatus}
+          onQuickReport={
+            live.chatAvailable
+              ? async (text) => {
+                  try {
+                    live.applyMessage(await sendMessage(room.id, text));
+                    toast.success(`Sent to the room: ${text}`);
+                  } catch (err) {
+                    toast.error(friendlyError(err));
+                  }
+                }
+              : undefined
+          }
+          sos={!mySos ? <SosButton docked onSend={sendSos} /> : null}
           onToggleMute={nav.toggleMute}
           onRecenter={() => setFollowing(true)}
           onOverview={() => {
@@ -985,9 +1033,10 @@ export function LiveRoom({
         >
           {directions.state.status === "idle" && sheetHeader}
           {panelBody}
+          <div className="sticky -bottom-4 z-10 -mx-4 mt-auto -mb-4 border-t border-border/60 bg-card px-4 pt-3 pb-4">{dock}</div>
         </aside>
       ) : (
-        <BottomSheet snap={snap} onSnapChange={setSnap} header={sheetHeader} onHeightChange={onSheetHeight}>
+        <BottomSheet snap={snap} onSnapChange={setSnap} header={sheetHeader} footer={dock} onHeightChange={onSheetHeight}>
           {panelBody}
         </BottomSheet>
       )}
@@ -1056,12 +1105,10 @@ function RoomSummary({
   members,
   liveCount,
   share,
-  addPin,
 }: {
   members: MemberWithProfile[];
   liveCount: number;
   share: ReactNode;
-  addPin: ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-3">
@@ -1077,10 +1124,7 @@ function RoomSummary({
           {liveCount > 0 ? `${liveCount} live on the map` : "No one live yet"}
         </p>
       </div>
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">{share}</div>
-        {addPin}
-      </div>
+      {share}
     </div>
   );
 }

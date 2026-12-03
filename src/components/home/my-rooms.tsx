@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronRight, Crown } from "lucide-react";
+import { ArrowRight, Crown } from "lucide-react";
 import { useEffect, useState } from "react";
+import { formatAgo } from "@/lib/geo/freshness";
 import { formatRoomCode, roomPath } from "@/lib/room-code";
 import { fetchMyRooms, type MyRoom } from "@/lib/rooms";
 
 export function MyRooms({ userId }: { userId: string }) {
   const [rooms, setRooms] = useState<MyRoom[] | null>(null);
+  // Read once per render pass; "active 3 h ago" doesn't need to tick.
+  const [now] = useState(() => Date.now());
 
   useEffect(() => {
     let cancelled = false;
@@ -22,19 +25,30 @@ export function MyRooms({ userId }: { userId: string }) {
   if (!rooms || rooms.length === 0) return null;
 
   return (
-    <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium text-muted-foreground">Your rooms</h2>
-      <ul className="divide-y rounded-xl ring-1 ring-foreground/10">
+    <section className="flex flex-col gap-3" aria-labelledby="my-rooms-heading">
+      <h2 id="my-rooms-heading" className="px-1 text-[15px] font-semibold tracking-tight">
+        Your rooms
+      </h2>
+      <ul className="grid gap-3 sm:grid-cols-2">
         {rooms.map(({ room, role }) => (
           <li key={room.id}>
             <Link
               href={roomPath(room.code)}
-              className="flex items-center gap-3 px-4 py-3 text-sm transition-colors hover:bg-muted"
+              className="group flex h-full flex-col gap-3 rounded-3xl bg-muted/60 p-4 transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
             >
-              <span className="min-w-0 flex-1 truncate font-medium">{room.name}</span>
-              {role === "owner" && <Crown className="size-4 text-amber-500" aria-label="You own this room" />}
-              <span className="font-mono text-xs text-muted-foreground">{formatRoomCode(room.code)}</span>
-              <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+              <span className="flex items-start gap-2">
+                <span className="min-w-0 flex-1 text-base leading-snug font-semibold tracking-tight break-words">
+                  {room.name}
+                </span>
+                {role === "owner" && <Crown className="mt-0.5 size-4 shrink-0 text-amber-500" aria-label="You own this room" />}
+              </span>
+              <span className="mt-auto flex items-center gap-2 text-xs text-muted-foreground">
+                <span className="font-mono tracking-wider">{formatRoomCode(room.code)}</span>
+                {room.last_active_at && <span>· active {formatAgo(Date.parse(room.last_active_at), now)}</span>}
+                <span className="ml-auto flex size-8 items-center justify-center rounded-full bg-card text-foreground transition-transform duration-200 ease-spring group-hover:translate-x-0.5">
+                  <ArrowRight className="size-4" aria-hidden />
+                </span>
+              </span>
             </Link>
           </li>
         ))}

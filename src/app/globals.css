@@ -28,6 +28,8 @@
   --color-nav: var(--nav);
   --color-nav-foreground: var(--nav-foreground);
   --color-live: var(--live);
+  --color-sos: var(--sos);
+  --color-stale: var(--stale);
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
@@ -53,13 +55,13 @@
 }
 
 :root {
-  --background: oklch(0.985 0.003 250);
+  --background: oklch(0.986 0.002 250);
   --foreground: oklch(0.2 0.02 260);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.2 0.02 260);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.2 0.02 260);
-  --primary: oklch(0.56 0.2 258);
+  --primary: oklch(0.58 0.21 257);
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.955 0.012 255);
   --secondary-foreground: oklch(0.3 0.04 260);
@@ -70,18 +72,20 @@
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.915 0.008 255);
   --input: oklch(0.9 0.01 255);
-  --ring: oklch(0.56 0.2 258);
+  --ring: oklch(0.58 0.21 257);
   /* Map surfaces: route line, turn-by-turn banner, live/positive accents. */
-  --route: oklch(0.6 0.19 258);
-  --nav: oklch(0.45 0.11 160);
+  --route: oklch(0.6 0.2 257);
+  --nav: oklch(0.5 0.13 162);
   --nav-foreground: oklch(0.99 0 0);
-  --live: oklch(0.6 0.15 155);
+  --live: oklch(0.64 0.17 150);
+  --sos: oklch(0.6 0.23 25);
+  --stale: oklch(0.72 0.01 260);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --radius: 0.875rem;
+  --radius: 1rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -99,7 +103,7 @@
   --card-foreground: oklch(0.97 0.004 255);
   --popover: oklch(0.22 0.014 260);
   --popover-foreground: oklch(0.97 0.004 255);
-  --primary: oklch(0.68 0.16 255);
+  --primary: oklch(0.7 0.16 255);
   --primary-foreground: oklch(0.16 0.02 260);
   --secondary: oklch(0.28 0.02 260);
   --secondary-foreground: oklch(0.97 0.004 255);
@@ -110,11 +114,13 @@
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.68 0.16 255);
-  --route: oklch(0.68 0.16 255);
-  --nav: oklch(0.42 0.1 160);
+  --ring: oklch(0.7 0.16 255);
+  --route: oklch(0.72 0.15 240);
+  --nav: oklch(0.48 0.12 162);
   --nav-foreground: oklch(0.99 0 0);
-  --live: oklch(0.7 0.15 155);
+  --live: oklch(0.74 0.17 150);
+  --sos: oklch(0.66 0.22 25);
+  --stale: oklch(0.55 0.012 260);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -142,14 +148,41 @@
   }
 }
 
-/* Floating map chrome: frosted surfaces that sit on top of the full-screen map. */
+/* Floating map chrome: glass that sits on top of the full-screen map (controls only, never content). */
 @utility map-glass {
-  background-color: color-mix(in oklch, var(--card) 92%, transparent);
-  backdrop-filter: blur(14px) saturate(1.4);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  background-color: color-mix(in oklch, var(--card) 72%, transparent);
+  backdrop-filter: blur(20px) saturate(1.8);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
   box-shadow:
+    inset 0 0 0 0.5px color-mix(in oklch, var(--foreground) 12%, transparent),
+    inset 0 1px 0 color-mix(in oklch, white 35%, transparent),
     0 1px 2px rgb(15 23 42 / 0.08),
-    0 6px 20px -4px rgb(15 23 42 / 0.18);
+    0 8px 24px -6px rgb(15 23 42 / 0.22);
+}
+
+/* Spring used by markers and docked buttons. */
+@utility ease-spring {
+  transition-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* A member bubble popping onto the map. */
+@keyframes marker-pop {
+  0% { transform: scale(0.3); opacity: 0; }
+  60% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); }
+}
+@keyframes sos-ring {
+  0%, 100% { box-shadow: 0 0 0 3px var(--sos), 0 0 0 3px color-mix(in oklch, var(--sos) 45%, transparent); }
+  50% { box-shadow: 0 0 0 3px var(--sos), 0 0 0 11px color-mix(in oklch, var(--sos) 0%, transparent); }
+}
+@utility animate-marker-pop {
+  animation: marker-pop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+@utility animate-sos-ring {
+  animation: sos-ring 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-marker-pop, .animate-sos-ring { animation: none; }
 }
 
 /* MapLibre popups: match the app's cards. */

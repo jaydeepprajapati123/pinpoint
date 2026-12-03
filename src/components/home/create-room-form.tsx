@@ -64,6 +64,7 @@ export function CreateRoomForm() {
         onChange={(e) => setName(e.target.value)}
         placeholder="Goa road trip"
         maxLength={60}
+        className="h-12 rounded-2xl px-4 text-base"
         aria-invalid={Boolean(error)}
         aria-describedby={error ? "room-name-error" : undefined}
       />
@@ -72,7 +73,7 @@ export function CreateRoomForm() {
           {error}
         </p>
       )}
-      <Button type="submit" disabled={pending} className="mt-1">
+      <Button type="submit" disabled={pending} className="mt-1 h-12 rounded-full text-base font-semibold">
         {pending ? "Creating…" : "Create room"}
       </Button>
     </form>

@@ -23,31 +23,33 @@ export function JoinRoomForm() {
 
   return (
     <form onSubmit={onSubmit} className="grid gap-2" noValidate>
-      <Label htmlFor="room-code">Room code</Label>
-      <Input
-        id="room-code"
-        value={code}
-        onChange={(e) => {
-          setCode(formatRoomCode(e.target.value).slice(0, 9));
-          setError(null);
-        }}
-        placeholder="ABCD-2345"
-        autoCapitalize="characters"
-        autoComplete="off"
-        spellCheck={false}
-        inputMode="text"
-        className="font-mono tracking-widest uppercase"
-        aria-invalid={Boolean(error)}
-        aria-describedby={error ? "room-code-error" : undefined}
-      />
+      <Label htmlFor="room-code">Have a code?</Label>
+      <div className="flex gap-2">
+        <Input
+          id="room-code"
+          value={code}
+          onChange={(e) => {
+            setCode(formatRoomCode(e.target.value).slice(0, 9));
+            setError(null);
+          }}
+          placeholder="ABCD-2345"
+          autoCapitalize="characters"
+          autoComplete="off"
+          spellCheck={false}
+          inputMode="text"
+          className="h-12 min-w-0 flex-1 rounded-2xl px-4 font-mono text-base tracking-widest uppercase"
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? "room-code-error" : undefined}
+        />
+        <Button type="submit" variant="secondary" className="h-12 shrink-0 rounded-full px-5 text-base font-semibold">
+          Join
+        </Button>
+      </div>
       {error && (
         <p id="room-code-error" className="text-sm text-destructive">
           {error}
         </p>
       )}
-      <Button type="submit" variant="secondary" className="mt-1">
-        Join room
-      </Button>
     </form>
   );
 }

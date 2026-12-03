@@ -68,10 +68,10 @@ export function MeetingPoint({
 
   return (
     <section className="flex flex-col gap-2" aria-labelledby="meet-heading">
-      <h2 id="meet-heading" className="flex items-center gap-1.5 px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-        <Users className="size-3.5" aria-hidden /> Meet in the middle
+      <h2 id="meet-heading" className="flex items-center gap-1.5 px-1 text-[15px] font-semibold tracking-tight text-foreground">
+        <Users className="size-4 text-primary" aria-hidden /> Meet in the middle
       </h2>
-      <div className="flex flex-col gap-2 rounded-2xl border bg-card p-3">
+      <div className="flex flex-col gap-2 rounded-3xl bg-muted/60 p-3">
         <p className="text-xs text-muted-foreground">
           Places that keep the longest trip short for the {people.length} people on the map.
         </p>

@@ -17,6 +17,8 @@ export type Account = {
   pendingEmail: string | null;
   /** Saved accounts confirm their email first and choose a password second. */
   hasPassword: boolean;
+  /** Name given at sign-up, or the one Google shares; prefills the "what should we call you" step. */
+  suggestedName: string | null;
 };
 
 type AuthState =
@@ -32,6 +34,11 @@ type AuthActions = {
   /** Step 2, and later password changes. */
   setPassword: (password: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
+  /**
+   * Creates an email + password account and, when Supabase signs it in straight away (email
+   * confirmation off), its profile too. Returns false when a confirmation email was sent instead.
+   */
+  signUp: (email: string, password: string, displayName: string) => Promise<boolean>;
   signOut: () => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
   /** Re-reads the user from Supabase, e.g. after the email was confirmed in another tab. */
@@ -48,7 +55,16 @@ function toAccount(user: User): Account {
     email: user.is_anonymous ? null : (user.email ?? null),
     pendingEmail: user.new_email ?? null,
     hasPassword: user.user_metadata?.has_password === true,
+    suggestedName: metadataName(user.user_metadata),
   };
+}
+
+function metadataName(meta: Record<string, unknown> | undefined): string | null {
+  for (const key of ["display_name", "full_name", "name"]) {
+    const value = meta?.[key];
+    if (typeof value === "string" && value.trim()) return value.trim().slice(0, 40);
+  }
+  return null;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -131,6 +147,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) throw error;
   }, []);
 
+  const signUp = useCallback(async (email: string, password: string, displayName: string) => {
+    const supabase = getSupabaseBrowserClient();
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { has_password: true, display_name: displayName },
+        emailRedirectTo: authRedirectUrl("/"),
+      },
+    });
+    if (error) throw error;
+    if (!data.session) return false;
+    const { data: profile, error: profileError } = await supabase.rpc("set_profile", { p_display_name: displayName });
+    if (profileError) throw profileError;
+    setProfileEntry({ userId: profile.id, profile });
+    return true;
+  }, []);
+
   const signOut = useCallback(async () => {
     // "local" ends only this browser's session; other devices stay signed in.
     const { error } = await getSupabaseBrowserClient().auth.signOut({ scope: "local" });
@@ -156,8 +190,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user?.is_anonymous]);
 
   const actions = useMemo<AuthActions>(
-    () => ({ saveProfile, startSaveAccount, setPassword, signIn, signOut, requestPasswordReset, refreshAccount }),
-    [saveProfile, startSaveAccount, setPassword, signIn, signOut, requestPasswordReset, refreshAccount],
+    () => ({ saveProfile, startSaveAccount, setPassword, signIn, signUp, signOut, requestPasswordReset, refreshAccount }),
+    [saveProfile, startSaveAccount, setPassword, signIn, signUp, signOut, requestPasswordReset, refreshAccount],
   );
 
   const value = useMemo<AuthContextValue>(() => {
