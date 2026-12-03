@@ -31,6 +31,7 @@ export function BottomSheet({
   snap,
   onSnapChange,
   header,
+  footer,
   children,
   onHeightChange,
   hidden = false,
@@ -39,6 +40,8 @@ export function BottomSheet({
   onSnapChange: (snap: SheetSnap) => void;
   /** Always-visible part under the handle (shown at peek height). */
   header: ReactNode;
+  /** Docked under the sheet at every height (main actions). */
+  footer?: ReactNode;
   children: ReactNode;
   /** Visible height in px after each settle, and live during a drag. */
   onHeightChange: (px: number, settled: boolean) => void;
@@ -47,6 +50,8 @@ export function BottomSheet({
   const sheetRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const [footerH, setFooterH] = useState(0);
   const drag = useRef<Drag | null>(null);
   const suppressClick = useRef(false);
   const [viewport, setViewport] = useState(0);
@@ -60,10 +65,13 @@ export function BottomSheet({
     window.addEventListener("resize", update);
     const observer = new ResizeObserver(() => {
       const h = headerRef.current?.offsetHeight ?? 0;
-      // + the 20px handle above it.
-      if (h) setPeekH(Math.round(h + 20));
+      const f = footerRef.current?.offsetHeight ?? 0;
+      setFooterH(f);
+      // + the 20px handle above it, + the docked footer under it.
+      if (h) setPeekH(Math.round(h + 20 + f));
     });
     if (headerRef.current) observer.observe(headerRef.current);
+    if (footerRef.current) observer.observe(footerRef.current);
     return () => {
       window.removeEventListener("resize", update);
       observer.disconnect();
@@ -215,6 +223,7 @@ export function BottomSheet({
   const cycle = () => onSnapChange(snap === "peek" ? "half" : snap === "half" ? "full" : "peek");
 
   return (
+    <>
     <div
       ref={sheetRef}
       role="region"
@@ -249,13 +258,26 @@ export function BottomSheet({
       <div
         ref={contentRef}
         className={cn(
-          "flex min-h-0 flex-1 flex-col gap-4 overscroll-contain px-4 pb-[max(1rem,env(safe-area-inset-bottom))]",
+          "flex min-h-0 flex-1 flex-col gap-4 overscroll-contain px-4",
           snap === "full" ? "overflow-y-auto" : "overflow-hidden",
         )}
+        style={{ paddingBottom: footer ? footerH + 16 : "max(1rem, env(safe-area-inset-bottom))" }}
       >
         {children}
       </div>
     </div>
+    {footer && (
+      <div
+        ref={footerRef}
+        className={cn(
+          "fixed inset-x-0 bottom-0 z-[31] border-t border-border/60 bg-card px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] transition-transform duration-300",
+          hidden && "translate-y-full",
+        )}
+      >
+        {footer}
+      </div>
+    )}
+    </>
   );
 }
 

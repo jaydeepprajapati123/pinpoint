@@ -6,11 +6,16 @@ import { MemberAvatar } from "@/components/member-avatar";
 import { etaText } from "@/components/pins/pin-details";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { distanceMeters, type LatLng } from "@/lib/geo/distance";
 import { formatAgo, freshness } from "@/lib/geo/freshness";
+import { formatDistance } from "@/lib/directions";
 import type { MemberLocation } from "@/lib/locations";
 import { removeMember, type MemberWithProfile } from "@/lib/rooms";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
+
+/** Within this distance (m) of a pin, a member is shown as "At <pin>". */
+const AT_PLACE_M = 150;
 
 export function MemberList({
   roomId,
@@ -23,6 +28,8 @@ export function MemberList({
   sosUsers,
   batteries = {},
   approxUsers,
+  myPosition = null,
+  places = [],
   now,
   onFocus,
 }: {
@@ -40,6 +47,10 @@ export function MemberList({
   batteries?: Record<string, { level: number; charging: boolean }>;
   /** Members sharing a ~500 m approximate position. */
   approxUsers?: ReadonlySet<string>;
+  /** Your position, to say how far away people are. */
+  myPosition?: LatLng | null;
+  /** Pins you can see, to say "At Café" when someone is there. */
+  places?: { title: string; lat: number; lng: number }[];
   now: number;
   /** Show this member on the map. */
   onFocus: (userId: string) => void;
@@ -48,16 +59,21 @@ export function MemberList({
 
   return (
     <section className="flex flex-col gap-2" aria-labelledby="members-heading">
-      <h2 id="members-heading" className="px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-        Members · {members.length}
+      <h2 id="members-heading" className="px-1 text-[15px] font-semibold tracking-tight text-foreground">
+        People · {members.length}
       </h2>
-      <ul className="flex flex-col overflow-hidden rounded-2xl border bg-card">
+      <ul className="flex flex-col rounded-3xl bg-muted/60 py-1">
         {members.map((member) => {
           const name = member.profile?.display_name ?? "Unknown";
           const isMe = member.user_id === currentUserId;
           const location = member.is_sharing ? locations[member.user_id] : undefined;
           const isOnline = isMe || online.has(member.user_id);
-          const status = sharingStatus(member.is_sharing, location, now);
+          const sos = sosUsers?.has(member.user_id) ?? false;
+          const fresh = location ? freshness(location.updatedAt, now) : null;
+          const approx = member.is_sharing && (approxUsers?.has(member.user_id) ?? false);
+          const where = whereText({ isMe, sharing: member.is_sharing, location, myPosition, places, approx });
+          const heading = headingTo[member.user_id];
+          const battery = member.is_sharing ? batteries[member.user_id] : undefined;
 
           const identity = (
             <>
@@ -65,68 +81,68 @@ export function MemberList({
                 <MemberAvatar
                   name={name}
                   color={member.profile?.avatar_color ?? "#64748b"}
-                  className={cn("size-10 text-sm", status.live && "ring-2 ring-live ring-offset-2 ring-offset-card")}
+                  className={cn(
+                    "size-10 text-sm ring-offset-2 ring-offset-muted",
+                    sos ? "ring-[2.5px] ring-sos" : fresh === "live" && "ring-[2.5px] ring-live",
+                    fresh === "stale" && "opacity-60 grayscale",
+                  )}
                 />
                 <span
                   className={cn(
-                    "absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-background",
-                    isOnline ? "bg-emerald-500" : "bg-muted-foreground/40",
+                    "absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-muted",
+                    isOnline ? "bg-live" : "bg-stale",
                   )}
                   aria-label={isOnline ? "Online" : "Offline"}
                   role="img"
                 />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-1.5 truncate text-sm font-medium">
-                  {name}
+                <span className="flex items-center gap-1.5 truncate text-[15px] font-semibold tracking-tight">
+                  <span className="truncate">{name}</span>
                   {isMe && <span className="font-normal text-muted-foreground">(you)</span>}
-                  {member.role === "owner" && <Crown className="size-3.5 text-amber-500" aria-label="Room owner" />}
+                  {member.role === "owner" && <Crown className="size-3.5 shrink-0 text-amber-500" aria-label="Room owner" />}
                 </span>
-                <span className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground [&>*]:whitespace-nowrap">
-                  <span>{status.text}</span>
-                  {member.is_sharing && approxUsers?.has(member.user_id) && <span>· approximate</span>}
-                  {member.is_sharing && batteries[member.user_id] && (
-                    <BatteryLevel {...batteries[member.user_id]} />
-                  )}
-                </span>
-                {headingTo[member.user_id] && (
+                {heading ? (
                   <span className="flex items-center gap-1 text-xs font-medium text-primary">
                     <Navigation className="size-3 shrink-0" aria-hidden />
                     <span className="truncate">
-                      {headingTo[member.user_id].title} · {etaText(headingTo[member.user_id].arriveAt, now)}
+                      {heading.title} · {etaText(heading.arriveAt, now)}
                     </span>
                   </span>
+                ) : (
+                  <span className="block truncate text-xs text-muted-foreground">{where}</span>
                 )}
               </span>
-              {sosUsers?.has(member.user_id) && (
-                <Badge className="rounded-full bg-red-600 text-white">SOS</Badge>
-              )}
-              {status.live && (
-                <Badge className="rounded-full bg-live/15 text-[color-mix(in_oklch,var(--live),black_25%)] dark:text-live">
-                  Live
-                </Badge>
-              )}
+              <span className="flex shrink-0 flex-col items-end gap-0.5 text-xs">
+                {sos ? (
+                  <Badge className="rounded-full bg-sos text-white">SOS</Badge>
+                ) : (
+                  <FreshnessLabel sharing={member.is_sharing} location={location} now={now} />
+                )}
+                {battery && <BatteryLevel {...battery} />}
+              </span>
             </>
           );
 
           return (
-            <li key={member.user_id} className="flex items-center gap-1 border-b px-2 last:border-b-0">
+            <li key={member.user_id} className="flex items-center gap-1 px-1">
               {location ? (
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-1.5 py-2.5 text-left hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                  className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition-colors hover:bg-card focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
                   onClick={() => onFocus(member.user_id)}
                   title={`Show ${isMe ? "yourself" : name} on the map`}
                 >
                   {identity}
                 </button>
               ) : (
-                <div className="flex min-w-0 flex-1 items-center gap-3 px-1.5 py-2.5">{identity}</div>
+                <div className="flex min-w-0 flex-1 items-center gap-3 px-2 py-2.5">{identity}</div>
               )}
               {isOwner && !isMe && (
                 <Button
                   variant="ghost"
                   size="icon-sm"
+                  className="rounded-full text-muted-foreground"
                   onClick={() => setRemoving(member)}
                   aria-label={`Remove ${name}`}
                   title={`Remove ${name}`}
@@ -154,22 +170,49 @@ export function MemberList({
   );
 }
 
-function sharingStatus(
-  isSharing: boolean,
-  location: MemberLocation | undefined,
-  now: number,
-): { text: string; live: boolean } {
-  if (!isSharing) return { text: "Not sharing location", live: false };
-  if (!location) return { text: "Sharing · finding location…", live: false };
-  const ago = formatAgo(location.updatedAt, now);
-  switch (freshness(location.updatedAt, now)) {
-    case "live":
-      return { text: `Updated ${ago}`, live: true };
-    case "recent":
-      return { text: `Updated ${ago}`, live: false };
-    case "stale":
-      return { text: `Last seen ${ago}`, live: false };
+/** "At Café Mambo", "2.1 km away", "Not sharing location"… */
+function whereText({
+  isMe,
+  sharing,
+  location,
+  myPosition,
+  places,
+  approx,
+}: {
+  isMe: boolean;
+  sharing: boolean;
+  location: MemberLocation | undefined;
+  myPosition: LatLng | null;
+  places: { title: string; lat: number; lng: number }[];
+  approx: boolean;
+}): string {
+  if (!sharing) return "Not sharing location";
+  if (!location) return "Finding location…";
+  const suffix = approx ? " · approximate" : "";
+  if (!approx) {
+    let nearest: { title: string; d: number } | null = null;
+    for (const p of places) {
+      const d = distanceMeters(location, p);
+      if (d <= AT_PLACE_M && (!nearest || d < nearest.d)) nearest = { title: p.title, d };
+    }
+    if (nearest) return `At ${nearest.title}`;
   }
+  if (isMe) return `Sharing your location${suffix}`;
+  if (myPosition) return `${formatDistance(distanceMeters(myPosition, location))} away${suffix}`;
+  return `On the map${suffix}`;
+}
+
+function FreshnessLabel({ sharing, location, now }: { sharing: boolean; location: MemberLocation | undefined; now: number }) {
+  if (!sharing || !location) return null;
+  if (freshness(location.updatedAt, now) === "live") {
+    return (
+      <span className="flex items-center gap-1 font-semibold text-[color-mix(in_oklch,var(--live),black_22%)] dark:text-live">
+        <span className="size-1.5 animate-pulse rounded-full bg-live" aria-hidden />
+        Live
+      </span>
+    );
+  }
+  return <span className="whitespace-nowrap text-muted-foreground">{formatAgo(location.updatedAt, now)}</span>;
 }
 
 function BatteryLevel({ level, charging }: { level: number; charging: boolean }) {
@@ -178,10 +221,10 @@ function BatteryLevel({ level, charging }: { level: number; charging: boolean })
   const Icon = charging ? BatteryCharging : pct <= 15 ? BatteryLow : pct <= 60 ? BatteryMedium : BatteryFull;
   return (
     <span
-      className={cn("inline-flex items-center gap-0.5 tabular-nums", low && "font-medium text-red-600 dark:text-red-400")}
+      className={cn("inline-flex items-center gap-0.5 text-muted-foreground tabular-nums", low && "font-semibold text-sos")}
       title={`Battery ${pct}%${charging ? ", charging" : ""}`}
     >
-      · <Icon className="size-3.5" aria-hidden />
+      <Icon className="size-3.5" aria-hidden />
       <span className="sr-only">Battery</span>
       {pct}%
     </span>

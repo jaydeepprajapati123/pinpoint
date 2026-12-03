@@ -12,7 +12,7 @@ import {
   type MapRef,
 } from "@vis.gl/react-maplibre";
 import { Compass, LocateFixed, Minus, Plus, Users } from "lucide-react";
-import { getVersion, Marker as GlMarker, setWorkerUrl } from "maplibre-gl";
+import { getVersion, Marker as GlMarker, setWorkerUrl, type Map as GlMap } from "maplibre-gl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Feature, FeatureCollection, LineString, Point, Polygon } from "geojson";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,7 @@ import { PinMarker } from "@/components/pins/pin-marker";
 import { formatDetour } from "@/lib/stops/client";
 import type { StopSuggestion } from "@/lib/stops/types";
 import { cn } from "@/lib/utils";
-import { MemberMarker } from "./member-marker";
+import { ClusterMarker, MemberMarker } from "./member-marker";
 
 export type MapPerson = {
   userId: string;
@@ -36,6 +36,9 @@ export type MapPerson = {
   color: string;
   isMe: boolean;
   location: MemberLocation;
+  battery?: { level: number; charging: boolean };
+  sos?: boolean;
+  approximate?: boolean;
 };
 
 export type MapPin = {
@@ -106,12 +109,17 @@ setWorkerUrl(`/vendor/maplibre-gl-worker.mjs?v=${getVersion()}`);
 
 const WORLD_VIEW = { longitude: 10, latitude: 25, zoom: 1.2 };
 // Added to the insets (map padding): room for the round map buttons on the right.
-const FIT_PADDING = { top: 40, left: 40, right: 72, bottom: 40 };
+// Generous enough for member bubbles (46 px) and their speed tags.
+const FIT_PADDING = { top: 72, left: 56, right: 80, bottom: 64 };
 /** Camera tilt while navigating, like a sat-nav. */
 const NAV_PITCH = 55;
 /** How long the puck glides between GPS fixes (ms). */
 const PUCK_GLIDE_MS = 950;
 const CLOSE_ZOOM = 15;
+/** Members closer than this on screen (px) merge into one bubble. */
+const CLUSTER_PX = 44;
+/** From this zoom up, everyone gets their own bubble even if they overlap. */
+const NO_CLUSTER_ZOOM = 18;
 /** Accuracy circles bigger than this are more noise than help. */
 const MAX_ACCURACY_CIRCLE_M = 2_000;
 
@@ -176,6 +184,46 @@ function RoomMapView({
   const selectedSuggestion =
     selection?.kind === "suggestion" ? suggestions?.items.find((s) => s.id === selection.id) : undefined;
   const me = people.find((p) => p.isMe) ?? null;
+
+  // Re-group overlapping members after each pan or zoom (the map instance is kept in state for this).
+  const [glMap, setGlMap] = useState<GlMap | null>(null);
+  const [viewVersion, setViewVersion] = useState(0);
+  const selectedId = selection?.kind === "member" ? selection.id : null;
+  const groups = useMemo<MapPerson[][]>(() => {
+    const map = glMap;
+    if (!map || navigating || map.getZoom() >= NO_CLUSTER_ZOOM) return people.map((p) => [p]);
+    const out: { x: number; y: number; members: MapPerson[] }[] = [];
+    const solo: MapPerson[][] = [];
+    for (const p of people) {
+      // You, an SOS and whoever is selected always stand alone.
+      if (p.isMe || p.sos || p.userId === selectedId) {
+        solo.push([p]);
+        continue;
+      }
+      const { x, y } = map.project([p.location.lng, p.location.lat]);
+      const near = out.find((g) => Math.hypot(g.x - x, g.y - y) < CLUSTER_PX);
+      if (near) near.members.push(p);
+      else out.push({ x, y, members: [p] });
+    }
+    return [...out.map((g) => g.members), ...solo];
+    // viewVersion: recompute after the camera moves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [people, glMap, navigating, selectedId, viewVersion]);
+
+  /** Zoom in on a group of members until they separate. */
+  const openCluster = (members: MapPerson[]) => {
+    const map = mapRef.current;
+    if (!map) return;
+    const lngs = members.map((m) => m.location.lng);
+    const lats = members.map((m) => m.location.lat);
+    map.fitBounds(
+      [
+        [Math.min(...lngs), Math.min(...lats)],
+        [Math.max(...lngs), Math.max(...lats)],
+      ],
+      { padding: { top: 120, bottom: 120, left: 120, right: 120 }, maxZoom: NO_CLUSTER_ZOOM },
+    );
+  };
 
   const accuracyCircles = useMemo<FeatureCollection<Polygon, { color: string }>>(
     () => ({
@@ -531,7 +579,9 @@ function RoomMapView({
             map.getContainer().querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"),
           );
           setLoaded(true);
+          setGlMap(map);
         }}
+        onMoveEnd={() => setViewVersion((v) => v + 1)}
         attributionControl={{ compact: true }}
         cursor={placing ? "crosshair" : undefined}
         onClick={onClick}
@@ -630,41 +680,72 @@ function RoomMapView({
           </Marker>
         ))}
 
-        {people.map((person) => (
-          <Marker
-            key={person.userId}
-            longitude={person.location.lng}
-            latitude={person.location.lat}
-            anchor="center"
-            style={{ zIndex: person.isMe ? 2 : 1 }}
-            onClick={(e) => {
-              e.originalEvent.stopPropagation();
-              setSelection({ kind: "member", id: person.userId });
-            }}
-          >
-            <button
-              type="button"
-              className="cursor-pointer"
-              aria-label={`${person.name}${person.isMe ? " (you)" : ""}`}
+        {groups.map((group) => {
+          if (group.length > 1) {
+            const lng = group.reduce((a, m) => a + m.location.lng, 0) / group.length;
+            const lat = group.reduce((a, m) => a + m.location.lat, 0) / group.length;
+            return (
+              <Marker
+                key={`cluster:${group.map((m) => m.userId).join(",")}`}
+                longitude={lng}
+                latitude={lat}
+                anchor="center"
+                style={{ zIndex: 1 }}
+                onClick={(e) => {
+                  e.originalEvent.stopPropagation();
+                  openCluster(group);
+                }}
+              >
+                <button
+                  type="button"
+                  className="cursor-pointer"
+                  aria-label={`${group.map((m) => m.name).join(", ")}. Zoom in to see each person.`}
+                >
+                  <ClusterMarker people={group} />
+                </button>
+              </Marker>
+            );
+          }
+          const person = group[0];
+          return (
+            <Marker
+              key={person.userId}
+              longitude={person.location.lng}
+              latitude={person.location.lat}
+              anchor="center"
+              style={{ zIndex: person.sos ? 4 : person.isMe ? 2 : 1 }}
+              onClick={(e) => {
+                e.originalEvent.stopPropagation();
+                setSelection({ kind: "member", id: person.userId });
+              }}
             >
-              <MemberMarker
-                name={person.name}
-                color={person.color}
-                isMe={person.isMe}
-                heading={person.location.heading}
-                speed={person.location.speed}
-                freshness={freshness(person.location.updatedAt, now)}
-              />
-            </button>
-          </Marker>
-        ))}
+              <button
+                type="button"
+                className="cursor-pointer"
+                aria-label={`${person.name}${person.isMe ? " (you)" : ""}${person.sos ? ", SOS" : ""}`}
+              >
+                <MemberMarker
+                  name={person.name}
+                  color={person.color}
+                  isMe={person.isMe}
+                  heading={person.location.heading}
+                  speed={person.location.speed}
+                  freshness={freshness(person.location.updatedAt, now)}
+                  battery={person.battery}
+                  sos={person.sos}
+                  approximate={person.approximate}
+                />
+              </button>
+            </Marker>
+          );
+        })}
 
         {selectedPerson && (
           <Popup
             longitude={selectedPerson.location.lng}
             latitude={selectedPerson.location.lat}
             anchor="top"
-            offset={24}
+            offset={32}
             onClose={() => setSelection(null)}
             closeButton={false}
             maxWidth="240px"

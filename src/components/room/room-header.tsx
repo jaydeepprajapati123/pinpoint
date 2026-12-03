@@ -30,12 +30,15 @@ export function RoomHeader({
   room,
   isOwner,
   memberCount,
+  liveCount = 0,
   avatars,
   hidden = false,
 }: {
   room: Room;
   isOwner: boolean;
   memberCount: number;
+  /** Members currently live on the map. */
+  liveCount?: number;
   /** Small stack of member faces shown in the bar. */
   avatars?: React.ReactNode;
   /** Slides away during turn-by-turn navigation. */
@@ -63,32 +66,40 @@ export function RoomHeader({
       <Button
         variant="ghost"
         size="icon"
-        className="map-glass pointer-events-auto size-11 shrink-0 rounded-full"
+        className="map-glass pointer-events-auto size-12 shrink-0 rounded-full"
         nativeButton={false}
         render={<Link href="/" aria-label="Back to home" />}
       >
         <ArrowLeft className="size-5" />
       </Button>
 
-      <div className="map-glass pointer-events-auto flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full pr-1.5 pl-4 md:max-w-[22rem] md:flex-none">
+      <div className="map-glass pointer-events-auto flex h-12 min-w-0 flex-1 items-center gap-2 rounded-full pr-1.5 pl-4 md:max-w-[24rem] md:flex-none">
         <div className="min-w-0 flex-1 leading-tight">
           <h1 className="flex items-center gap-1 truncate text-[15px] font-semibold tracking-tight">
             {room.is_locked && <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-label="Locked" />}
             <span className="truncate">{room.name}</span>
           </h1>
-          <button
-            type="button"
-            onClick={() => copyToClipboard(room.code, "Code copied")}
-            className="block font-mono text-[11px] tracking-wider text-muted-foreground hover:text-foreground"
-            title="Copy room code"
-          >
-            {formatRoomCode(room.code)}
-          </button>
+          <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <button
+              type="button"
+              onClick={() => copyToClipboard(room.code, "Code copied")}
+              className="font-mono tracking-wider hover:text-foreground"
+              title="Copy room code"
+            >
+              {formatRoomCode(room.code)}
+            </button>
+            {liveCount > 0 && (
+              <span className="flex items-center gap-1 font-medium text-[color-mix(in_oklch,var(--live),black_20%)] dark:text-live">
+                <span className="size-1.5 rounded-full bg-live" aria-hidden />
+                {liveCount} live
+              </span>
+            )}
+          </span>
         </div>
         {avatars}
         <Button
           size="sm"
-          className="h-8 shrink-0 rounded-full px-3"
+          className="h-9 shrink-0 rounded-full px-3.5"
           onClick={() => setDialog("invite")}
         >
           <UserPlus aria-hidden /> Invite
@@ -101,7 +112,7 @@ export function RoomHeader({
             <Button
               variant="ghost"
               size="icon"
-              className="map-glass pointer-events-auto size-11 shrink-0 rounded-full"
+              className="map-glass pointer-events-auto size-12 shrink-0 rounded-full"
               aria-label="Room options"
             />
           }

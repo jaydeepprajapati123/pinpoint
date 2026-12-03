@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { authRedirectUrl } from "@/lib/auth-redirect";
 import { friendlyError } from "@/lib/errors";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { getSupabaseEnv } from "@/lib/supabase/env";
+import { cn } from "@/lib/utils";
 
 /**
  * "Continue with Google" is off until Google is set up as a Supabase auth provider (and, for guests
@@ -13,16 +15,44 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
  */
 export const GOOGLE_AUTH_ENABLED = process.env.NEXT_PUBLIC_GOOGLE_AUTH === "1";
 
+let googleCheck: Promise<boolean> | null = null;
+
+/**
+ * Asks Supabase whether the Google provider is on. If it's off, signInWithOAuth would send people to
+ * a raw JSON error page, so the sign-in button checks first. Network trouble counts as "on" and lets
+ * the redirect try.
+ */
+function googleProviderEnabled(): Promise<boolean> {
+  googleCheck ??= (async () => {
+    try {
+      const { url, key } = getSupabaseEnv();
+      const res = await fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } });
+      if (!res.ok) return true;
+      const settings = (await res.json()) as { external?: { google?: boolean } };
+      return settings.external?.google !== false;
+    } catch {
+      return true;
+    }
+  })();
+  return googleCheck;
+}
+
 /**
  * `sign-in` signs in to (or creates) the Google-backed account. `link` adds Google to the current
- * guest account, so it keeps the same user id, rooms and pins.
+ * guest account, so it keeps the same user id, rooms and pins. Both stay hidden until
+ * NEXT_PUBLIC_GOOGLE_AUTH=1.
  */
-export function GoogleButton({ mode, next }: { mode: "sign-in" | "link"; next: string }) {
+export function GoogleButton({ mode, next, className }: { mode: "sign-in" | "link"; next: string; className?: string }) {
   const [pending, setPending] = useState(false);
   if (!GOOGLE_AUTH_ENABLED) return null;
 
   const go = async () => {
     setPending(true);
+    if (!(await googleProviderEnabled())) {
+      toast.error("Google sign-in isn't set up yet. Use email, or continue as a guest.");
+      setPending(false);
+      return;
+    }
     const supabase = getSupabaseBrowserClient();
     const options = { redirectTo: authRedirectUrl(next) };
     const { error } =
@@ -37,7 +67,7 @@ export function GoogleButton({ mode, next }: { mode: "sign-in" | "link"; next: s
   };
 
   return (
-    <Button type="button" variant="outline" onClick={go} disabled={pending} className="w-full">
+    <Button type="button" variant="outline" onClick={go} disabled={pending} className={cn("w-full", className)}>
       <GoogleLogo />
       {pending ? "Opening Google…" : mode === "link" ? "Save with Google" : "Continue with Google"}
     </Button>

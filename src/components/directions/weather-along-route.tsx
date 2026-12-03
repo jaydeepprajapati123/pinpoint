@@ -73,7 +73,7 @@ export function WeatherAlongRoute({
 
   return (
     <section className="flex flex-col gap-1.5" aria-label="Weather on the way">
-      <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Weather on the way</h3>
+      <h3 className="text-sm font-semibold text-foreground">Weather on the way</h3>
       <ol className="flex gap-1.5 overflow-x-auto">
         {points.map((p, i) => {
           const { kind, label } = weatherKind(p.code);

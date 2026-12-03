@@ -1,7 +1,10 @@
 "use client";
 
 import {
+  CarFront,
   ChevronUp,
+  Clock,
+  Fuel,
   Flag,
   LoaderCircle,
   LocateFixed,
@@ -11,7 +14,8 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { initials } from "@/components/member-avatar";
 import { MANEUVER_ICON } from "@/components/directions/directions-panel";
 import { Button } from "@/components/ui/button";
 import type { NavigationView } from "@/hooks/use-navigation";
@@ -21,7 +25,23 @@ import type { Route } from "@/lib/routing/types";
 import { cn } from "@/lib/utils";
 
 /** Height of the footer card, so the map keeps the puck above it. */
-export const NAV_FOOTER_HEIGHT = 112;
+export const NAV_FOOTER_HEIGHT = 176;
+
+/** Where you are in a convoy: following its leader, or leading it. */
+export type ConvoyStatus = {
+  role: "following" | "leading";
+  /** The leader (following) or the furthest-behind member (leading). */
+  other: { name: string; color: string } | null;
+  /** Metres between you and `other` along the route; positive = they're ahead of you. */
+  gapM: number | null;
+};
+
+/** One-tap updates sent to the room's chat while you drive. */
+const QUICK_REPORTS = [
+  { label: "Fuel stop", text: "Stopping for fuel", Icon: Fuel },
+  { label: "Running late", text: "Running late, go ahead without me", Icon: Clock },
+  { label: "Almost there", text: "Almost there", Icon: CarFront },
+] as const;
 
 /**
  * Turn-by-turn screen over the map, laid out like a sat-nav: the next maneuver in a banner at the
@@ -35,6 +55,9 @@ export function NavigationOverlay({
   following,
   muted,
   sharingEta = false,
+  convoy = null,
+  onQuickReport,
+  sos,
   onToggleMute,
   onRecenter,
   onOverview,
@@ -48,12 +71,18 @@ export function NavigationOverlay({
   muted: boolean;
   /** Your ETA is visible to the room. */
   sharingEta?: boolean;
+  convoy?: ConvoyStatus | null;
+  /** Sends a quick update to the room; omitted when chat isn't available. */
+  onQuickReport?: (text: string) => Promise<void>;
+  /** The SOS control. */
+  sos?: ReactNode;
   onToggleMute: () => void;
   onRecenter: () => void;
   onOverview: () => void;
   onExit: () => void;
 }) {
   const [stepsOpen, setStepsOpen] = useState(false);
+  const [sending, setSending] = useState<string | null>(null);
   const { progress } = view;
 
   if (view.status === "arrived") {
@@ -84,7 +113,7 @@ export function NavigationOverlay({
       {/* Next maneuver */}
       <div className="pointer-events-none fixed inset-x-0 top-0 z-40 flex flex-col items-stretch gap-0 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:items-start md:px-4">
         <div
-          className="pointer-events-auto flex items-center gap-3 rounded-2xl bg-nav px-4 py-3.5 text-nav-foreground shadow-xl md:w-[26rem]"
+          className="pointer-events-auto flex items-center gap-3 rounded-[26px] bg-nav px-4 py-4 text-nav-foreground shadow-xl md:w-[26rem]"
           role="status"
           aria-live="polite"
           aria-label="Next direction"
@@ -101,15 +130,15 @@ export function NavigationOverlay({
             </>
           ) : (
             <>
-              <span className="flex w-14 shrink-0 flex-col items-center gap-0.5">
-                <Icon className="size-10" strokeWidth={2.6} aria-hidden />
-                <span className="text-sm font-semibold tabular-nums">
+              <Icon className="size-14 shrink-0" strokeWidth={2.6} aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[38px] leading-none font-black tracking-tight tabular-nums">
                   {formatStepDistance(progress.distanceToStepM)}
                 </span>
+                <span className="mt-1 block text-[17px] leading-snug font-semibold text-balance">
+                  {progress.step.instruction}
+                </span>
               </span>
-              <p className="min-w-0 flex-1 text-[19px] leading-snug font-semibold text-balance">
-                {progress.step.instruction}
-              </p>
             </>
           )}
         </div>
@@ -118,6 +147,7 @@ export function NavigationOverlay({
             Then <ThenIcon className="size-4" strokeWidth={2.6} aria-hidden />
           </div>
         )}
+        {convoy && <ConvoyStrip convoy={convoy} />}
         {view.offRoute && !view.rerouting && progress && (
           <p className="pointer-events-auto mx-3 mt-2 w-fit rounded-full bg-amber-500 px-3 py-1 text-xs font-semibold text-white shadow">
             Off route
@@ -165,54 +195,72 @@ export function NavigationOverlay({
           )}
         >
           <div
-            className="flex items-center gap-3 px-4 pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))]"
+            className="flex flex-col gap-3 px-3 pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))]"
             style={{ minHeight: NAV_FOOTER_HEIGHT - 8 }}
           >
-            <Button
-              variant="secondary"
-              size="icon"
-              className="size-12 shrink-0 rounded-full"
-              onClick={onExit}
-              aria-label="Exit navigation"
-              title="Exit navigation"
-            >
-              <X className="size-6" />
-            </Button>
-            <button
-              type="button"
-              className="min-w-0 flex-1 text-center"
-              onClick={() => setStepsOpen((v) => !v)}
-              aria-expanded={stepsOpen}
-              aria-label="Show all steps"
-            >
-              {progress ? (
-                <>
-                  <p className="text-2xl leading-tight font-bold tracking-tight text-live tabular-nums">
-                    {formatDuration(progress.remainingS)}
-                  </p>
-                  <p className="text-sm text-muted-foreground tabular-nums">
-                    {formatDistance(progress.remainingM)} · {arrival}
-                    {sharingEta && (
-                      <span className="text-primary" title="The room can see when you'll arrive">
-                        {" "}
-                        · ETA shared
-                      </span>
-                    )}
-                  </p>
-                </>
-              ) : (
-                <p className="text-sm text-muted-foreground">Starting navigation…</p>
-              )}
-            </button>
-            <Button
-              variant="secondary"
-              size="icon"
-              className="size-12 shrink-0 rounded-full"
-              onClick={() => setStepsOpen((v) => !v)}
-              aria-label={stepsOpen ? "Hide steps" : "Show all steps"}
-            >
-              <ChevronUp className={cn("size-6 transition-transform", stepsOpen && "rotate-180")} />
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="icon"
+                className="size-12 shrink-0 rounded-full"
+                onClick={onExit}
+                aria-label="Exit navigation"
+                title="Exit navigation"
+              >
+                <X className="size-6" />
+              </Button>
+              <button
+                type="button"
+                className="grid min-w-0 flex-1 grid-cols-3 items-end text-center"
+                onClick={() => setStepsOpen((v) => !v)}
+                aria-expanded={stepsOpen}
+                aria-label="Show all steps"
+              >
+                {progress ? (
+                  <>
+                    <Stat value={arrival ?? ""} label={sharingEta ? "arrival · shared" : "arrival"} strong />
+                    <Stat value={formatDistance(progress.remainingM)} label="left" />
+                    <Stat value={formatDuration(progress.remainingS)} label="to go" />
+                  </>
+                ) : (
+                  <p className="col-span-3 text-sm text-muted-foreground">Starting navigation…</p>
+                )}
+              </button>
+              <Button
+                variant="secondary"
+                size="icon"
+                className="size-12 shrink-0 rounded-full"
+                onClick={() => setStepsOpen((v) => !v)}
+                aria-label={stepsOpen ? "Hide steps" : "Show all steps"}
+              >
+                <ChevronUp className={cn("size-6 transition-transform", stepsOpen && "rotate-180")} />
+              </Button>
+            </div>
+            {(onQuickReport || sos) && (
+              <div className="flex gap-2" role="group" aria-label="Quick updates to the room">
+                {onQuickReport &&
+                  QUICK_REPORTS.map(({ label, text, Icon: ReportIcon }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      disabled={sending !== null}
+                      onClick={() => {
+                        setSending(label);
+                        onQuickReport(text).finally(() => setSending(null));
+                      }}
+                      className="flex h-12 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-secondary px-2 text-[13px] font-semibold text-secondary-foreground transition-transform duration-200 ease-spring active:scale-95 disabled:opacity-60"
+                    >
+                      {sending === label ? (
+                        <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden />
+                      ) : (
+                        <ReportIcon className="size-4 shrink-0" aria-hidden />
+                      )}
+                      <span className="truncate">{label}</span>
+                    </button>
+                  ))}
+                {sos}
+              </div>
+            )}
           </div>
           {stepsOpen && <StepList route={route} currentIndex={progress?.stepIndex ?? 0} />}
         </div>
@@ -258,5 +306,69 @@ function RoundButton({ label, onClick, children }: { label: string; onClick: () 
     >
       {children}
     </button>
+  );
+}
+
+function Stat({ value, label, strong = false }: { value: string; label: string; strong?: boolean }) {
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span
+        className={cn(
+          "truncate leading-tight font-bold tracking-tight tabular-nums",
+          strong ? "text-2xl text-live" : "text-lg",
+        )}
+      >
+        {value}
+      </span>
+      <span className="truncate text-xs text-muted-foreground">{label}</span>
+    </span>
+  );
+}
+
+/** "Following Arjun · 1.2 km ahead", with a meter of the gap. */
+function ConvoyStrip({ convoy }: { convoy: ConvoyStatus }) {
+  const { role, other, gapM } = convoy;
+  const gap = gapM === null ? null : Math.abs(gapM);
+  const together = gap !== null && gap < 150;
+  const text =
+    role === "following"
+      ? !other
+        ? "Following the convoy"
+        : gap === null
+          ? `Following ${other.name}`
+          : together
+            ? `With ${other.name}`
+            : `${other.name} is ${formatDistance(gap)} ${gapM! > 0 ? "ahead" : "behind"}`
+      : !other
+        ? "Leading · no one following yet"
+        : gap === null || together
+          ? "Leading · everyone is with you"
+          : `Leading · ${other.name} is ${formatDistance(gap)} behind`;
+  // Gap drawn on a 5 km scale, never quite touching either end.
+  const at = gap === null ? 0.5 : 0.12 + 0.76 * Math.min(1, gap / 5000);
+
+  return (
+    <div className="pointer-events-auto mx-1 mt-2 rounded-2xl bg-card/95 px-3.5 py-2.5 shadow-lg backdrop-blur md:mx-0 md:w-[26rem]" role="status">
+      <p className="text-sm font-semibold">{text}</p>
+      {other && (
+        <div className="relative mt-2 h-5" aria-hidden>
+          <span className="absolute inset-x-1 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted" />
+          <span
+            className="absolute top-1/2 left-1 h-1 -translate-y-1/2 rounded-full bg-route"
+            style={{ width: `calc(${at * 100}% - 0.25rem)` }}
+          />
+          <span
+            className="absolute top-1/2 size-3.5 -translate-y-1/2 rounded-full border-2 border-white bg-route shadow"
+            style={role === "following" ? { left: 0 } : { left: `calc(${at * 100}% - 7px)` }}
+          />
+          <span
+            className="absolute top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-[9px] font-bold text-white shadow"
+            style={{ left: role === "following" ? `${at * 100}%` : "12px", backgroundColor: other.color }}
+          >
+            {initials(other.name)}
+          </span>
+        </div>
+      )}
+    </div>
   );
 }

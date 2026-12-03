@@ -12,12 +12,16 @@ import { ConfirmDialog } from "./confirm-dialog";
 export type ActiveSos = { userId: string; name: string; sos: SosAlert };
 
 /** Red button that asks before sending an SOS with your exact position to the room. */
-export function SosButton({ onSend }: { onSend: () => Promise<void> }) {
+export function SosButton({ onSend, docked = false }: { onSend: () => Promise<void>; docked?: boolean }) {
   const [confirming, setConfirming] = useState(false);
   return (
     <>
       <Button
-        className="pointer-events-auto h-10 rounded-full bg-red-600 px-3.5 font-bold tracking-wide text-white shadow-lg hover:bg-red-700"
+        className={
+          docked
+            ? "h-12 rounded-full bg-sos/12 px-4 text-[15px] font-bold tracking-wide text-sos hover:bg-sos hover:text-white dark:bg-sos/20"
+            : "pointer-events-auto h-10 rounded-full bg-sos px-3.5 font-bold tracking-wide text-white shadow-lg hover:bg-sos/90"
+        }
         onClick={() => setConfirming(true)}
         aria-label="Send an SOS to the room"
         title="Send an SOS to the room"
