@@ -1,0 +1,176 @@
+import * as Battery from "expo-battery";
+import * as Location from "expo-location";
+import Storage from "expo-sqlite/kv-store";
+import * as TaskManager from "expo-task-manager";
+import { AppState, PermissionsAndroid, Platform } from "react-native";
+import { SEND_POLICY } from "@/lib/geo/throttle";
+import { sendLocation, setSharing } from "@/lib/locations";
+import { fixFromPhone } from "./fix";
+import { createShareEngine, type Share } from "./share-engine";
+import { newStats, recordFailed, recordSent, type ShareStats } from "./share-stats";
+import { getSupabaseBrowserClient } from "./supabase";
+
+/**
+ * Sends this phone's position to every room with sharing on, including while the app is in the
+ * background or the phone is locked. The list of rooms is stored on the device rather than held by a
+ * screen, because the system can run the task below without opening one.
+ */
+
+const TASK = "pinpoint-share-location";
+const SHARES_KEY = "pinpoint:shares";
+const STATS_KEY = "pinpoint:share-stats";
+
+// --- Stored state -----------------------------------------------------------------------------
+
+const listeners = new Set<() => void>();
+const changed = () => listeners.forEach((listener) => listener());
+
+/** For useSyncExternalStore. */
+export function subscribeSharing(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function cached<T>(key: string, fallback: T) {
+  let value: T | undefined;
+  return {
+    get(): T {
+      if (value === undefined) {
+        const raw = Storage.getItemSync(key);
+        value = raw ? (JSON.parse(raw) as T) : fallback;
+      }
+      return value;
+    },
+    set(next: T) {
+      value = next;
+      Storage.setItemSync(key, JSON.stringify(next));
+      changed();
+    },
+  };
+}
+
+const shares = cached<Share[]>(SHARES_KEY, []);
+const stats = cached<ShareStats | null>(STATS_KEY, null);
+
+export const getShares = shares.get;
+export const getShareStats = stats.get;
+
+const updateStats = (update: (s: ShareStats) => ShareStats) => {
+  const current = stats.get();
+  if (current) stats.set(update(current));
+};
+
+const batteryLevel = async () => {
+  const level = await Battery.getBatteryLevelAsync().catch(() => -1);
+  return level >= 0 ? level : null;
+};
+
+// --- The task ---------------------------------------------------------------------------------
+
+async function stopOnServer(roomId: string) {
+  const { data } = await getSupabaseBrowserClient().auth.getSession();
+  if (!data.session) throw new Error("No session: can't turn sharing off yet.");
+  await setSharing(roomId, data.session.user.id, false);
+}
+
+const engine = createShareEngine({
+  loadShares: shares.get,
+  saveShares: shares.set,
+  send: sendLocation,
+  stopOnServer,
+  onSent: () => updateStats((s) => recordSent(s, Date.now(), AppState.currentState !== "active")),
+  onFailed: (message) => updateStats((s) => recordFailed(s, message)),
+  now: Date.now,
+});
+
+// Must run when the JS bundle loads, not inside a component: index.ts imports this file first.
+TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TASK, async ({ data, error }) => {
+  if (error) {
+    updateStats((s) => recordFailed(s, error.message));
+    return;
+  }
+  const level = await batteryLevel();
+  updateStats((s) => ({ ...s, fixes: s.fixes + data.locations.length, battery: level ?? s.battery }));
+  await engine.handle(data.locations.map(fixFromPhone));
+  if (shares.get().length === 0) await stopUpdates();
+});
+
+// --- Starting and stopping --------------------------------------------------------------------
+
+async function startUpdates() {
+  if (await Location.hasStartedLocationUpdatesAsync(TASK)) return;
+  await Location.startLocationUpdatesAsync(TASK, {
+    accuracy: Location.Accuracy.High,
+    // Keep fixes coming while standing still, so the engine can send its heartbeat and roommates
+    // still see this person as live.
+    timeInterval: SEND_POLICY.heartbeatMs / 3,
+    distanceInterval: 0,
+    pausesUpdatesAutomatically: false,
+    showsBackgroundLocationIndicator: true,
+    foregroundService: {
+      notificationTitle: "Sharing your location",
+      notificationBody: "People in your room can see where you are. Open Pinpoint to stop.",
+      notificationColor: "#0074F2",
+      killServiceOnDestroy: false,
+    },
+  });
+}
+
+async function stopUpdates() {
+  if (await Location.hasStartedLocationUpdatesAsync(TASK)) await Location.stopLocationUpdatesAsync(TASK);
+}
+
+export class LocationBlockedError extends Error {
+  constructor() {
+    super("Location access is off. Allow it for Pinpoint in your phone's settings, then try again.");
+    this.name = "LocationBlockedError";
+  }
+}
+
+async function askPermissions() {
+  // "While using the app" is enough: sharing always starts from a visible screen, and Android keeps it
+  // alive with a notification.
+  const location = await Location.requestForegroundPermissionsAsync();
+  if (!location.granted) throw new LocationBlockedError();
+  // Optional: without it Android hides the "Sharing your location" notification, but sharing works.
+  if (Platform.OS === "android" && Number(Platform.Version) >= 33) {
+    await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+  }
+}
+
+export async function startSharing(share: Share, userId: string): Promise<void> {
+  await askPermissions();
+  await setSharing(share.roomId, userId, true);
+  if (shares.get().length === 0) stats.set(newStats(Date.now(), await batteryLevel()));
+  engine.forget(share.roomId);
+  shares.set([...shares.get().filter((s) => s.roomId !== share.roomId), share]);
+  try {
+    await startUpdates();
+  } catch (err) {
+    // Don't leave the room thinking this person is sharing when the phone refused.
+    await stopSharing(share.roomId, userId).catch(() => {});
+    throw err;
+  }
+}
+
+/** Stops sending first, so nothing goes out even if the server can't be reached. */
+export async function stopSharing(roomId: string, userId: string): Promise<void> {
+  shares.set(shares.get().filter((s) => s.roomId !== roomId));
+  if (shares.get().length === 0) await stopUpdates();
+  await setSharing(roomId, userId, false);
+}
+
+/** Call before signing out: each room is told while the session still works. */
+export async function stopAllSharing(userId: string): Promise<void> {
+  const rooms = shares.get().map((s) => s.roomId);
+  shares.set([]);
+  await stopUpdates();
+  await Promise.allSettled(rooms.map((roomId) => setSharing(roomId, userId, false)));
+}
+
+/** On opening the app: the phone may have restarted or killed the task while sharing was on. */
+export async function resumeSharing(): Promise<void> {
+  if (shares.get().length === 0) return stopUpdates();
+  const { granted } = await Location.getForegroundPermissionsAsync();
+  if (granted) await startUpdates();
+}

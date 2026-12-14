@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * The web app's colours (src/app/globals.css) converted from oklch, which React Native can't parse,
+ * to RGB channels. Translucent borders are flattened onto the background.
+ */
+:root {
+  --background: 249 250 252;
+  --foreground: 17 22 31;
+  --card: 255 255 255;
+  --card-foreground: 17 22 31;
+  --primary: 0 116 242;
+  --primary-foreground: 252 252 252;
+  --secondary: 235 241 248;
+  --secondary-foreground: 34 46 66;
+  --muted: 239 242 246;
+  --muted-foreground: 98 105 117;
+  --accent: 222 237 255;
+  --accent-foreground: 0 66 150;
+  --destructive: 231 0 11;
+  --border: 223 227 232;
+  --input: 218 222 229;
+  --route: 24 124 244;
+  --nav: 0 121 76;
+  --nav-foreground: 252 252 252;
+  --live: 23 167 80;
+  --sos: 234 31 47;
+  --stale: 161 165 171;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: 12 16 21;
+    --foreground: 243 245 248;
+    --card: 23 27 33;
+    --card-foreground: 243 245 248;
+    --primary: 83 160 255;
+    --primary-foreground: 8 13 22;
+    --secondary: 35 41 51;
+    --secondary-foreground: 243 245 248;
+    --muted: 34 39 46;
+    --muted-foreground: 159 165 174;
+    --accent: 30 46 71;
+    --accent-foreground: 171 209 255;
+    --destructive: 255 100 103;
+    --border: 36 40 44;
+    --input: 48 52 56;
+    --route: 48 175 248;
+    --nav: 0 114 72;
+    --nav-foreground: 252 252 252;
+    --live: 71 200 110;
+    --sos: 252 68 71;
+    --stale: 109 114 121;
+  }
+}

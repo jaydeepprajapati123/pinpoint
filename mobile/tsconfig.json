@@ -1,0 +1,11 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "paths": {
+      // Shared web code asks for "@/lib/supabase/client"; give it the mobile client instead.
+      "@/lib/supabase/client": ["./src/lib/supabase.ts"],
+      "@/*": ["../src/*"]
+    }
+  }
+}
