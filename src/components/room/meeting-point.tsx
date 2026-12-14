@@ -3,10 +3,10 @@
 import { Coffee, Loader2, MapPinPlus, Users, Utensils } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { formatDistance } from "@/lib/directions";
-import { friendlyError } from "@/lib/errors";
-import { fetchMeetingPlaces } from "@/lib/meet/client";
-import type { MeetCategory, MeetPlace } from "@/lib/meet/meet";
+import { formatDistance } from "@pinpoint/core/directions";
+import { friendlyError } from "@pinpoint/core/errors";
+import { fetchMeetingPlaces } from "@pinpoint/core/meet/client";
+import type { MeetCategory, MeetPlace } from "@pinpoint/core/meet/meet";
 import { cn } from "@/lib/utils";
 
 export type MeetPerson = { userId: string; name: string; lat: number; lng: number };

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { updateFences, type FencePerson, type FencePin, type FenceState } from "@/lib/geo/geofence";
+import { updateFences, type FencePerson, type FencePin, type FenceState } from "@pinpoint/core/geo/geofence";
 
 /** Don't repeat an alert for the same person and pin within this long (someone pacing at the edge). */
 const REPEAT_AFTER_MS = 3 * 60_000;

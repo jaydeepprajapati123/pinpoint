@@ -26,7 +26,24 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "pinpoint-group.vercel.app",
+              "pathPrefix": "/r/"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ]
     },
     "plugins": [
       "@maplibre/maplibre-react-native",
@@ -40,9 +57,11 @@
           "isAndroidForegroundServiceEnabled": true,
           "isAndroidBackgroundLocationEnabled": false
         }
-      ]
+      ],
+      "expo-router"
     ],
     "extra": {
+      "siteUrl": "https://pinpoint-group.vercel.app",
       "eas": {
         "projectId": "4bd187c6-37f0-460c-a83f-e1ce087e7e1b"
       }

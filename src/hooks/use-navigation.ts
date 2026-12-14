@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { geolocationErrorMessage, geolocationUnavailableReason } from "@/lib/geo/geolocation";
-import { toFix, type Fix } from "@/lib/geo/throttle";
-import type { LatLng } from "@/lib/geo/distance";
+import { toFix, type Fix } from "@pinpoint/core/geo/throttle";
+import type { LatLng } from "@pinpoint/core/geo/distance";
 import {
   announceDistances,
   offRouteThreshold,
@@ -16,8 +16,8 @@ import {
   type PreparedRoute,
   type Progress,
   type Snap,
-} from "@/lib/navigation/progress";
-import type { Route, TravelMode } from "@/lib/routing/types";
+} from "@pinpoint/core/navigation/progress";
+import type { Route, TravelMode } from "@pinpoint/core/routing/types";
 
 /** Consecutive off-route fixes before asking for a new route. */
 const OFF_ROUTE_FIXES = 3;

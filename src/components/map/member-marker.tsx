@@ -1,5 +1,5 @@
 import { initials } from "@/components/member-avatar";
-import type { Freshness } from "@/lib/geo/freshness";
+import type { Freshness } from "@pinpoint/core/geo/freshness";
 import { cn } from "@/lib/utils";
 
 /** Moving slower than this (m/s, ~2 km/h) hides the heading arrow: GPS heading is noise at rest. */

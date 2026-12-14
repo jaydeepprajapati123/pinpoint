@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Fix } from "@/lib/geo/throttle";
+import type { Fix } from "@pinpoint/core/geo/throttle";
 import { createShareEngine, type Share } from "./share-engine";
 
 const fixAt = (at: number, lat = 12.9): Fix => ({ lat, lng: 77.6, accuracy: 5, heading: 90, speed: 1, at });

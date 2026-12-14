@@ -7,7 +7,7 @@ import {
   type RouteStep,
   type RoutingProvider,
   type TravelMode,
-} from "./types";
+} from "@pinpoint/core/routing/types";
 
 /**
  * OSRM, by default the FOSSGIS servers that openstreetmap.org uses (free, no key, fair-use only).

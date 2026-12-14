@@ -6,8 +6,8 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { friendlyError } from "@/lib/errors";
-import { firstError, passwordSchema } from "@/lib/schemas";
+import { friendlyError } from "@pinpoint/core/errors";
+import { firstError, passwordSchema } from "@pinpoint/core/schemas";
 
 /** New password + confirmation. Used to finish saving an account, to change it, and after a reset. */
 export function PasswordForm({

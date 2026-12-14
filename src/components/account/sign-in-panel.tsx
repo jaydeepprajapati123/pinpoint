@@ -8,8 +8,8 @@ import { LoginPanel } from "@/components/auth/login-panel";
 import { SetupNotice } from "@/components/setup-notice";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { safeNextPath } from "@/lib/auth-redirect";
-import { fetchMyRooms } from "@/lib/rooms";
+import { safeNextPath } from "@pinpoint/core/auth-redirect";
+import { fetchMyRooms } from "@pinpoint/core/rooms";
 import { Notice } from "./auth-shell";
 import { GOOGLE_AUTH_ENABLED } from "./google-button";
 

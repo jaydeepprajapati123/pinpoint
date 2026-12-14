@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDistance, formatDuration } from "@/lib/directions";
+import { formatDistance, formatDuration } from "@pinpoint/core/directions";
 import { RateLimiter, TtlCache } from "@/lib/server/memory";
 import { osrmInstruction, osrmManeuver } from "./osrm";
 

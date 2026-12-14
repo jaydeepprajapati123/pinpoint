@@ -1,9 +1,7 @@
 import { createBrowserClient } from "@supabase/ssr";
-import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "./database.types";
+import type { Database } from "@pinpoint/core/database.types";
+import type { TypedSupabaseClient } from "@pinpoint/core/platform";
 import { getSupabaseEnv } from "./env";
-
-export type TypedSupabaseClient = SupabaseClient<Database>;
 
 let client: TypedSupabaseClient | undefined;
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { destination, type LatLng } from "@/lib/geo/distance";
+import { destination, type LatLng } from "@pinpoint/core/geo/distance";
 import type { MapPerson } from "../components/room-map";
 
 const COLORS = ["#e11d48", "#7c3aed", "#0891b2", "#ca8a04", "#16a34a"];

@@ -1,5 +1,5 @@
 import type { LocationObject } from "expo-location";
-import type { Fix } from "@/lib/geo/throttle";
+import type { Fix } from "@pinpoint/core/geo/throttle";
 
 /** Phones report "unknown" heading, speed and accuracy as -1 (iOS) as well as null. */
 const known = (n: number | null) => (n !== null && Number.isFinite(n) && n >= 0 ? n : null);

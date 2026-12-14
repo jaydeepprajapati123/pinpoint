@@ -1,4 +1,4 @@
-import type { Place, PlacesProvider } from "./types";
+import type { Place, PlacesProvider } from "@pinpoint/core/places/types";
 
 /**
  * Tries providers in order and returns the first answer with at least `enough` places. If none

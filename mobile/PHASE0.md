@@ -68,8 +68,7 @@ node --env-file=.env scripts/simulate-member.mjs ABCD2345 --seconds 600
   web's 15 s heartbeat going. Test 3 confirms it and test 4 shows the battery cost.
 - **Sharing is app-wide.** It sends to every room with sharing on, and timed sharing ends with the phone locked.
 - **The session key must be readable while the phone is locked.** The default iOS setting would have blocked it.
-- **Code sharing works:** the app imports the web's `src/lib` files directly. Phase 1 moves them to
-  `packages/core`.
+- **Code sharing works:** both apps use the same logic, now in `packages/core`.
 
 ## 4. Where things are
 
@@ -79,7 +78,7 @@ node --env-file=.env scripts/simulate-member.mjs ABCD2345 --seconds 600
 | `src/lib/background-sharing.ts` | Connects it to the phone: permissions, background task, notification |
 | `src/lib/session-storage.ts` | Encrypted session that can be read while locked |
 | `src/components/room-map.tsx` | Native map |
-| `metro.config.js`, `tsconfig.json` | Let the app use `../src/lib` |
+| `metro.config.js`, `tsconfig.json` | Let the app use `../packages/core` |
 
 `npm test`, `npm run typecheck` and `npx expo-doctor` check the app. The app ID `com.pinpoint.mobile.dev` is a
 placeholder; choose the real one before release.

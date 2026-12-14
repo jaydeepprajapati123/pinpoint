@@ -19,9 +19,9 @@ import { initials } from "@/components/member-avatar";
 import { MANEUVER_ICON } from "@/components/directions/directions-panel";
 import { Button } from "@/components/ui/button";
 import type { NavigationView } from "@/hooks/use-navigation";
-import { formatArrival, formatDistance, formatDuration } from "@/lib/directions";
-import { formatStepDistance } from "@/lib/navigation/progress";
-import type { Route } from "@/lib/routing/types";
+import { formatArrival, formatDistance, formatDuration } from "@pinpoint/core/directions";
+import { formatStepDistance } from "@pinpoint/core/navigation/progress";
+import type { Route } from "@pinpoint/core/routing/types";
 import { cn } from "@/lib/utils";
 
 /** Height of the footer card, so the map keeps the puck above it. */

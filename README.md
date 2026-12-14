@@ -225,4 +225,4 @@ supabase/tests/           PGlite checks for the migrations (npm run test:db)
 tests/e2e/                Playwright multi-user tests (npm run test:e2e)
 ```
 
-DB types in `src/lib/supabase/database.types.ts` are hand-written for now. Once the Supabase CLI is linked, regenerate them with `npx supabase gen types typescript --linked`.
+DB types in `packages/core/src/database.types.ts` are hand-written for now. Once the Supabase CLI is linked, regenerate them with `npx supabase gen types typescript --linked`.

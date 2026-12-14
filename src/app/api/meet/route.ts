@@ -7,7 +7,7 @@ import {
   rankMeetingPlaces,
   type MeetErrorCode,
   type MeetResponse,
-} from "@/lib/meet/meet";
+} from "@pinpoint/core/meet/meet";
 import { TtlCache } from "@/lib/server/memory";
 import { allowRequest } from "@/lib/server/rate-limit";
 import { getServerSession } from "@/lib/server/session";

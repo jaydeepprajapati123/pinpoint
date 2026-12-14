@@ -1,7 +1,7 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
-import type { Database } from "./database.types";
+import type { Database } from "@pinpoint/core/database.types";
 import { getSupabaseEnv } from "./env";
 
 /** Per-request client for Route Handlers and Server Actions (used from Phase 4 onward). */

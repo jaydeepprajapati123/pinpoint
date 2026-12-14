@@ -8,12 +8,12 @@ import {
   messageRemovedSchema,
   messageRowSchema,
   type ChatMessage,
-} from "@/lib/chat";
-import type { EtaShare } from "@/lib/eta";
-import { fetchPolls, pollChangedSchema, type Poll } from "@/lib/polls";
-import { fetchReactions, reactionKey, reactionSchema, type Reaction } from "@/lib/reactions";
-import { parsePresence, type PresenceExtras } from "@/lib/presence";
-import { friendlyError } from "@/lib/errors";
+} from "@pinpoint/core/chat";
+import type { EtaShare } from "@pinpoint/core/eta";
+import { fetchPolls, pollChangedSchema, type Poll } from "@pinpoint/core/polls";
+import { fetchReactions, reactionKey, reactionSchema, type Reaction } from "@pinpoint/core/reactions";
+import { parsePresence, type PresenceExtras } from "@pinpoint/core/presence";
+import { friendlyError } from "@pinpoint/core/errors";
 import {
   fetchLocations,
   locationRemovedSchema,
@@ -21,10 +21,10 @@ import {
   newer,
   roomChannelTopic,
   type MemberLocation,
-} from "@/lib/locations";
-import { fetchPins, newerPin, pinRemovedSchema, pinRowSchema, type Pin } from "@/lib/pins";
+} from "@pinpoint/core/locations";
+import { fetchPins, newerPin, pinRemovedSchema, pinRowSchema, type Pin } from "@pinpoint/core/pins";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
-import { openChannel } from "@/lib/supabase/realtime";
+import { openChannel } from "@pinpoint/core/realtime";
 
 export type ChannelStatus = "connecting" | "live" | "offline";
 

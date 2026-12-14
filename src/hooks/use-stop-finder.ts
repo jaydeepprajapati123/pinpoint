@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LatLng } from "@/lib/geo/distance";
-import type { TravelMode } from "@/lib/routing/types";
-import type { StopCategory } from "@/lib/stops/categories";
-import { fetchStops, StopsError } from "@/lib/stops/client";
-import type { StopsResponse } from "@/lib/stops/types";
+import type { LatLng } from "@pinpoint/core/geo/distance";
+import type { TravelMode } from "@pinpoint/core/routing/types";
+import type { StopCategory } from "@pinpoint/core/stops/categories";
+import { fetchStops, StopsError } from "@pinpoint/core/stops/client";
+import type { StopsResponse } from "@pinpoint/core/stops/types";
 
 export type StopFinderRoute = { from: LatLng; to: LatLng; via: LatLng[]; mode: TravelMode };
 

@@ -5,8 +5,8 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatRoomCode, roomPath } from "@/lib/room-code";
-import { firstError, roomCodeSchema } from "@/lib/schemas";
+import { formatRoomCode, roomPath } from "@pinpoint/core/room-code";
+import { firstError, roomCodeSchema } from "@pinpoint/core/schemas";
 
 /** Validates the code locally, then lets the room page do the actual join. */
 export function JoinRoomForm() {

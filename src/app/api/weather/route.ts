@@ -1,7 +1,7 @@
 import { TtlCache } from "@/lib/server/memory";
 import { allowRequest } from "@/lib/server/rate-limit";
 import { getServerSession } from "@/lib/server/session";
-import { nearestHour, weatherRequestSchema, type WeatherPoint, type WeatherResponse } from "@/lib/weather/weather";
+import { nearestHour, weatherRequestSchema, type WeatherPoint, type WeatherResponse } from "@pinpoint/core/weather/weather";
 
 const OPEN_METEO_URL = process.env.OPEN_METEO_URL || "https://api.open-meteo.com/v1/forecast";
 const cache = new TtlCache<WeatherPoint>(2000, 30 * 60_000);

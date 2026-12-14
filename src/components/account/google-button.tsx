@@ -3,8 +3,8 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { authRedirectUrl } from "@/lib/auth-redirect";
-import { friendlyError } from "@/lib/errors";
+import { authRedirectUrl } from "@pinpoint/core/auth-redirect";
+import { friendlyError } from "@pinpoint/core/errors";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { getSupabaseEnv } from "@/lib/supabase/env";
 import { cn } from "@/lib/utils";

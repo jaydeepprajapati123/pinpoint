@@ -1,6 +1,6 @@
-import type { LatLng } from "@/lib/geo/distance";
-import { STOP_CATEGORY_META, type StopCategory } from "@/lib/stops/categories";
-import type { Place, PlacesProvider } from "./types";
+import type { LatLng } from "@pinpoint/core/geo/distance";
+import { STOP_CATEGORY_META, type StopCategory } from "@pinpoint/core/stops/categories";
+import type { Place, PlacesProvider } from "@pinpoint/core/places/types";
 
 /**
  * Public Overpass servers, tried in order. They're free, shared and often busy, so expect slow or

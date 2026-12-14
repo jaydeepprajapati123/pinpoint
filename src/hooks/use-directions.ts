@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DirectionsError, fetchDirections } from "@/lib/directions";
-import { distanceMeters, type LatLng } from "@/lib/geo/distance";
+import { DirectionsError, fetchDirections } from "@pinpoint/core/directions";
+import { distanceMeters, type LatLng } from "@pinpoint/core/geo/distance";
 import { geolocationErrorMessage, getCurrentPosition, isGeolocationError } from "@/lib/geo/geolocation";
-import { MAX_VIA, type Route, type TravelMode } from "@/lib/routing/types";
+import { MAX_VIA, type Route, type TravelMode } from "@pinpoint/core/routing/types";
 
 export type DirectionsTarget = { pinId: string; title: string; lat: number; lng: number };
 /** A stop on the way; each one is also saved as a pin. */

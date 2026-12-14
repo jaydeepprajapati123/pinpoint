@@ -15,7 +15,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { friendlyError } from "@/lib/errors";
+import { friendlyError } from "@pinpoint/core/errors";
 import {
   PIN_COLORS,
   PIN_ICONS,
@@ -25,7 +25,7 @@ import {
   pinFormSchema,
   type Pin,
   type PinFields,
-} from "@/lib/pins";
+} from "@pinpoint/core/pins";
 import { cn } from "@/lib/utils";
 import { PinIcon } from "./pin-icon";
 

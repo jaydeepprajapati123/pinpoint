@@ -6,11 +6,11 @@ import { MemberAvatar } from "@/components/member-avatar";
 import { etaText } from "@/components/pins/pin-details";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { distanceMeters, type LatLng } from "@/lib/geo/distance";
-import { formatAgo, freshness } from "@/lib/geo/freshness";
-import { formatDistance } from "@/lib/directions";
-import type { MemberLocation } from "@/lib/locations";
-import { removeMember, type MemberWithProfile } from "@/lib/rooms";
+import { distanceMeters, type LatLng } from "@pinpoint/core/geo/distance";
+import { formatAgo, freshness } from "@pinpoint/core/geo/freshness";
+import { formatDistance } from "@pinpoint/core/directions";
+import type { MemberLocation } from "@pinpoint/core/locations";
+import { removeMember, type MemberWithProfile } from "@pinpoint/core/rooms";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
 

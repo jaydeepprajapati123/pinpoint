@@ -23,8 +23,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { DirectionsState } from "@/hooks/use-directions";
-import { formatArrival, formatDistance, formatDuration } from "@/lib/directions";
-import { TRAVEL_MODES, type Maneuver, type TravelMode } from "@/lib/routing/types";
+import { formatArrival, formatDistance, formatDuration } from "@pinpoint/core/directions";
+import { TRAVEL_MODES, type Maneuver, type TravelMode } from "@pinpoint/core/routing/types";
 import { cn } from "@/lib/utils";
 
 const MODE_META: Record<TravelMode, { label: string; icon: LucideIcon }> = {

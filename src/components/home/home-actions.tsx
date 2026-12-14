@@ -11,7 +11,7 @@ import { NameForm } from "@/components/auth/name-form";
 import { MemberAvatar } from "@/components/member-avatar";
 import { SetupNotice } from "@/components/setup-notice";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { friendlyError } from "@/lib/errors";
+import { friendlyError } from "@pinpoint/core/errors";
 import { CreateRoomForm } from "./create-room-form";
 import { JoinRoomForm } from "./join-room-form";
 import { MyRooms } from "./my-rooms";

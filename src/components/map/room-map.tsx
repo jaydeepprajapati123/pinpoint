@@ -16,17 +16,17 @@ import { getVersion, Marker as GlMarker, setWorkerUrl, type Map as GlMap } from 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Feature, FeatureCollection, LineString, Point, Polygon } from "geojson";
 import { Button } from "@/components/ui/button";
-import { circleRing } from "@/lib/geo/distance";
-import { formatAccuracy, formatAgo, freshness } from "@/lib/geo/freshness";
-import type { MemberLocation } from "@/lib/locations";
-import { MAP_STYLE_DARK_URL, MAP_STYLE_URL } from "@/lib/map-style";
+import { circleRing } from "@pinpoint/core/geo/distance";
+import { formatAccuracy, formatAgo, freshness } from "@pinpoint/core/geo/freshness";
+import type { MemberLocation } from "@pinpoint/core/locations";
+import { MAP_STYLE_DARK_URL, MAP_STYLE_URL } from "@pinpoint/core/map-style";
 import { useTheme } from "@/lib/theme";
-import type { Pin } from "@/lib/pins";
+import type { Pin } from "@pinpoint/core/pins";
 import { PinDetails, type OnTheWay } from "@/components/pins/pin-details";
-import type { ReactionEmoji, ReactionSummary } from "@/lib/reactions";
+import type { ReactionEmoji, ReactionSummary } from "@pinpoint/core/reactions";
 import { PinMarker } from "@/components/pins/pin-marker";
-import { formatDetour } from "@/lib/stops/client";
-import type { StopSuggestion } from "@/lib/stops/types";
+import { formatDetour } from "@pinpoint/core/stops/client";
+import type { StopSuggestion } from "@pinpoint/core/stops/types";
 import { cn } from "@/lib/utils";
 import { ClusterMarker, MemberMarker } from "./member-marker";
 

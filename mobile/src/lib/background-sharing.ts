@@ -3,12 +3,12 @@ import * as Location from "expo-location";
 import Storage from "expo-sqlite/kv-store";
 import * as TaskManager from "expo-task-manager";
 import { AppState, PermissionsAndroid, Platform } from "react-native";
-import { SEND_POLICY } from "@/lib/geo/throttle";
-import { sendLocation, setSharing } from "@/lib/locations";
+import { SEND_POLICY } from "@pinpoint/core/geo/throttle";
+import { sendLocation, setSharing } from "@pinpoint/core/locations";
+import { getSupabase } from "@pinpoint/core/platform";
 import { fixFromPhone } from "./fix";
 import { createShareEngine, type Share } from "./share-engine";
 import { newStats, recordFailed, recordSent, type ShareStats } from "./share-stats";
-import { getSupabaseBrowserClient } from "./supabase";
 
 /**
  * Sends this phone's position to every room with sharing on, including while the app is in the
@@ -68,7 +68,7 @@ const batteryLevel = async () => {
 // --- The task ---------------------------------------------------------------------------------
 
 async function stopOnServer(roomId: string) {
-  const { data } = await getSupabaseBrowserClient().auth.getSession();
+  const { data } = await getSupabase().auth.getSession();
   if (!data.session) throw new Error("No session: can't turn sharing off yet.");
   await setSharing(roomId, data.session.user.id, false);
 }
@@ -160,12 +160,15 @@ export async function stopSharing(roomId: string, userId: string): Promise<void>
   await setSharing(roomId, userId, false);
 }
 
-/** Call before signing out: each room is told while the session still works. */
-export async function stopAllSharing(userId: string): Promise<void> {
+/**
+ * Runs before the session ends: each room is told while the session still works. Never throws, so being
+ * offline can't stop someone from signing out.
+ */
+export async function stopAllSharing(): Promise<void> {
   const rooms = shares.get().map((s) => s.roomId);
+  if (rooms.length === 0) return;
   shares.set([]);
-  await stopUpdates();
-  await Promise.allSettled(rooms.map((roomId) => setSharing(roomId, userId, false)));
+  await Promise.allSettled([stopUpdates(), ...rooms.map(stopOnServer)]);
 }
 
 /** On opening the app: the phone may have restarted or killed the task while sharing was on. */

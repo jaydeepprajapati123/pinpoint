@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { ArrowRight, Crown } from "lucide-react";
 import { useEffect, useState } from "react";
-import { formatAgo } from "@/lib/geo/freshness";
-import { formatRoomCode, roomPath } from "@/lib/room-code";
-import { fetchMyRooms, type MyRoom } from "@/lib/rooms";
+import { formatAgo } from "@pinpoint/core/geo/freshness";
+import { formatRoomCode, roomPath } from "@pinpoint/core/room-code";
+import { fetchMyRooms, type MyRoom } from "@pinpoint/core/rooms";
 
 export function MyRooms({ userId }: { userId: string }) {
   const [rooms, setRooms] = useState<MyRoom[] | null>(null);

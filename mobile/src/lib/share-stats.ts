@@ -1,4 +1,4 @@
-import { LIVE_FOR_MS } from "@/lib/geo/freshness";
+import { LIVE_FOR_MS } from "@pinpoint/core/geo/freshness";
 
 /** What happened during a sharing session: the evidence for the locked-phone test in PHASE0.md. */
 export type ShareStats = {

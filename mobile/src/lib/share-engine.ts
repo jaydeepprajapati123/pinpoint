@@ -1,5 +1,5 @@
-import { approximateFix } from "@/lib/geo/approximate";
-import { shouldSend, type Fix } from "@/lib/geo/throttle";
+import { approximateFix } from "@pinpoint/core/geo/approximate";
+import { shouldSend, type Fix } from "@pinpoint/core/geo/throttle";
 
 /** A room this device is sending its position to. */
 export type Share = {

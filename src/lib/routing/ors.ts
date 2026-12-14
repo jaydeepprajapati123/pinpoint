@@ -5,7 +5,7 @@ import {
   type RouteRequest,
   type RoutingProvider,
   type TravelMode,
-} from "./types";
+} from "@pinpoint/core/routing/types";
 
 /** OpenRouteService (free key at openrouteservice.org; 2,000 directions requests/day on the free plan). */
 const ORS_URL = "https://api.openrouteservice.org/v2/directions";

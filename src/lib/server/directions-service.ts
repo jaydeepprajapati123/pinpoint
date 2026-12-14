@@ -1,6 +1,6 @@
 import "server-only";
 import { getRoutingProvider } from "@/lib/routing";
-import { routeRequestSchema, type Route, type RouteRequest } from "@/lib/routing/types";
+import { routeRequestSchema, type Route, type RouteRequest } from "@pinpoint/core/routing/types";
 import { TtlCache } from "./memory";
 
 const UPSTREAM_TIMEOUT_MS = 12_000;

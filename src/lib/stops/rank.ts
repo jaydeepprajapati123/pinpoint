@@ -1,6 +1,6 @@
-import { distanceMeters, type LatLng } from "@/lib/geo/distance";
-import type { Place } from "@/lib/places/types";
-import type { StopSuggestion } from "./types";
+import { distanceMeters, type LatLng } from "@pinpoint/core/geo/distance";
+import type { Place } from "@pinpoint/core/places/types";
+import type { StopSuggestion } from "@pinpoint/core/stops/types";
 
 export type Candidate = Place & { distanceFromTargetM: number };
 

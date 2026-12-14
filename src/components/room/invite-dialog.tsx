@@ -12,7 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { copyToClipboard } from "@/lib/clipboard";
-import { formatRoomCode, roomPath } from "@/lib/room-code";
+import { formatRoomCode, roomPath } from "@pinpoint/core/room-code";
 
 const noop = () => () => {};
 

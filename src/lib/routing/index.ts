@@ -1,7 +1,7 @@
 import "server-only";
 import { createOrsProvider } from "./ors";
 import { createOsrmProvider, FOSSGIS_OSRM_URL } from "./osrm";
-import type { RoutingProvider } from "./types";
+import type { RoutingProvider } from "@pinpoint/core/routing/types";
 
 let provider: RoutingProvider | undefined;
 

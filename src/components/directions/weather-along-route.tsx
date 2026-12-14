@@ -9,7 +9,7 @@ import {
   weatherSamples,
   type WeatherKind,
   type WeatherPoint,
-} from "@/lib/weather/weather";
+} from "@pinpoint/core/weather/weather";
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<WeatherKind, typeof Sun> = {

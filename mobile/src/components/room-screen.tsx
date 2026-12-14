@@ -1,9 +1,13 @@
+import type { Room } from "@pinpoint/core/database.types";
+import { friendlyError } from "@pinpoint/core/errors";
+import { formatAgo } from "@pinpoint/core/geo/freshness";
+import { formatRoomCode, roomPath } from "@pinpoint/core/room-code";
+import { leaveRoom, type MemberWithProfile } from "@pinpoint/core/rooms";
+import { formatTimeLeft } from "@pinpoint/core/share-timer";
+import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Linking, Pressable, ScrollView, Switch, Text, View } from "react-native";
-import { friendlyError } from "@/lib/errors";
-import { formatAgo } from "@/lib/geo/freshness";
-import { formatRoomCode } from "@/lib/room-code";
-import { formatTimeLeft } from "@/lib/share-timer";
+import { Alert, Linking, Pressable, ScrollView, Share, Switch, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import {
   getShares,
   getShareStats,
@@ -13,11 +17,11 @@ import {
   subscribeSharing,
 } from "../lib/background-sharing";
 import type { ShareStats } from "../lib/share-stats";
+import { getSiteUrl } from "../lib/site";
 import { useFakeCrowd } from "../lib/use-fake-crowd";
 import { useRoomLive } from "../lib/use-room-live";
-import type { OpenRoom } from "./join-screen";
 import { RoomMap, type MapPerson } from "./room-map";
-import { Button, ErrorText } from "./ui";
+import { BackButton, Button, ErrorText, TextButton } from "./ui";
 
 const FALLBACK_COLOR = "#64748b";
 const CROWD_SIZE = 20;
@@ -27,8 +31,17 @@ const DURATIONS = [
   { label: "1 h", ms: 60 * 60_000 },
 ] as const;
 
-export function RoomScreen({ room, userId, onBack }: { room: OpenRoom; userId: string; onBack: () => void }) {
-  const { members, locations, status, error: loadError } = useRoomLive(room.id);
+export function RoomScreen({
+  room,
+  members,
+  userId,
+}: {
+  room: Room;
+  members: MemberWithProfile[];
+  userId: string;
+}) {
+  const router = useRouter();
+  const { locations, status, error: loadError } = useRoomLive(room.id);
   const shares = useSyncExternalStore(subscribeSharing, getShares);
   const stats = useSyncExternalStore(subscribeSharing, getShareStats);
   const share = shares.find((s) => s.roomId === room.id) ?? null;
@@ -77,12 +90,43 @@ export function RoomScreen({ room, userId, onBack }: { room: OpenRoom; userId: s
     }
   };
 
+  const invite = () => {
+    const link = new URL(roomPath(room.code), getSiteUrl()).toString();
+    // Rejects only when the phone can't open its share sheet; the code is on screen either way.
+    Share.share({ message: `Join "${room.name}" on Pinpoint with code ${formatRoomCode(room.code)}: ${link}` }).catch(
+      () => {},
+    );
+  };
+
+  const leave = async () => {
+    setError(null);
+    try {
+      // Off the phone first, so nothing is sent to a room this person has left.
+      if (share) await stopSharing(room.id, userId);
+      await leaveRoom(room.id);
+      router.dismissTo("/");
+    } catch (err) {
+      setError({ message: friendlyError(err), blocked: false });
+    }
+  };
+
+  const confirmLeave = () => {
+    const isOwner = room.owner_id === userId;
+    const consequence = !isOwner
+      ? "You'll stop seeing this room. You can rejoin with the code."
+      : members.length > 1
+        ? "Ownership passes to the member who joined earliest."
+        : "You're the only member, so the room will be deleted.";
+    Alert.alert("Leave this room?", consequence, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Leave", style: "destructive", onPress: () => void leave() },
+    ]);
+  };
+
   return (
-    <View className="flex-1">
+    <SafeAreaView className="flex-1 bg-background">
       <View className="flex-row items-center gap-3 px-4 py-2">
-        <Pressable accessibilityRole="button" onPress={onBack} hitSlop={12} className="min-h-11 justify-center">
-          <Text className="text-base font-semibold text-primary">Back</Text>
-        </Pressable>
+        <BackButton />
         <View className="flex-1">
           <Text className="text-base font-bold text-foreground" numberOfLines={1}>
             {room.name}
@@ -91,6 +135,7 @@ export function RoomScreen({ room, userId, onBack }: { room: OpenRoom; userId: s
             {formatRoomCode(room.code)} · {status}
           </Text>
         </View>
+        <TextButton onPress={invite}>Invite</TextButton>
       </View>
 
       <RoomMap people={[...people, ...fakes]} now={now} />
@@ -134,20 +179,28 @@ export function RoomScreen({ room, userId, onBack }: { room: OpenRoom; userId: s
           </Text>
         )}
 
-        {people.map((p) => (
-          <View key={p.id} className="flex-row justify-between">
-            <Text className="text-sm text-foreground">
-              {p.name}
-              {p.id === userId && " (you)"}
-            </Text>
-            <Text className="text-sm text-muted-foreground">{formatAgo(p.updatedAt, now)}</Text>
-          </View>
-        ))}
+        {members.map((m) => {
+          const location = locations[m.user_id];
+          return (
+            <View key={m.user_id} className="flex-row justify-between gap-3">
+              <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
+                {m.profile?.display_name ?? "?"}
+                {m.user_id === userId && " (you)"}
+              </Text>
+              <Text className="text-sm text-muted-foreground">
+                {location ? formatAgo(location.updatedAt, now) : m.is_sharing ? "Finding location…" : "Not sharing"}
+              </Text>
+            </View>
+          );
+        })}
+        <TextButton danger onPress={confirmLeave}>
+          Leave room
+        </TextButton>
 
         {stats && <StatsPanel stats={stats} active={shares.length > 0} now={now} />}
         <ToggleRow label={`Map test: ${CROWD_SIZE} moving people`} value={crowd} onChange={setCrowd} />
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 

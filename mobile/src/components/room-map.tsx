@@ -2,9 +2,9 @@ import { Camera, GeoJSONSource, Layer, Map, Marker, type CameraRef } from "@mapl
 import type { FeatureCollection, Polygon } from "geojson";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Text, useColorScheme, View } from "react-native";
-import { circleRing } from "@/lib/geo/distance";
-import { freshness, type Freshness } from "@/lib/geo/freshness";
-import { MAP_STYLE_DARK_URL, MAP_STYLE_URL } from "@/lib/map-style";
+import { circleRing } from "@pinpoint/core/geo/distance";
+import { freshness, type Freshness } from "@pinpoint/core/geo/freshness";
+import { MAP_STYLE_DARK_URL, MAP_STYLE_URL } from "@pinpoint/core/map-style";
 
 export type MapPerson = {
   id: string;

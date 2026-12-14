@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { friendlyError } from "@/lib/errors";
+import { friendlyError } from "@pinpoint/core/errors";
 import { toast } from "sonner";
 
 export function ConfirmDialog({

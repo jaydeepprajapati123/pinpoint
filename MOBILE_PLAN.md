@@ -2,7 +2,7 @@
 
 Build a native iOS + Android app with the same features as the web app, plus what the web can't do: sharing location with the phone locked, and push alerts. The web app stays live, and both use the same Supabase project, so web and mobile users can be in the same room.
 
-**Status:** Phase 0 is built but not yet tested on a phone (see [mobile/PHASE0.md](mobile/PHASE0.md)). Based on the code on `main` and package versions checked on 14 Dec 2026.
+**Status:** Phases 0 and 1 are built but not yet tested on a phone (see [mobile/PHASE0.md](mobile/PHASE0.md) and [mobile/PHASE1.md](mobile/PHASE1.md)). Based on the code on `main` and package versions checked on 14 Dec 2026.
 
 ---
 
@@ -49,8 +49,8 @@ pinpoint/
   src/                  web app (unchanged location)
   packages/core/        NEW: shared logic moved out of src/lib, with its tests
   mobile/               NEW: Expo app
-    app/                screens
-    components/  hooks/  lib/
+    src/app/            screens
+    src/components/  src/lib/
   supabase/             shared
 ```
 
@@ -104,7 +104,7 @@ Today, sharing runs inside the open room page. On mobile it becomes an app-wide 
 **Permissions:** aim for "While using the app" with sharing started in the foreground, and ask for "Always" only if testing shows it's needed. "Always" brings stricter store review.
 
 ### 5.2 Login for the API
-`getServerSession()` reads only cookies. Make it also accept `Authorization: Bearer <token>`, verified the same way. Rate limits keep working because they count per user. This is a small web change and must be deployed before mobile directions work.
+`getServerSession()` reads only cookies. Make it also accept `Authorization: Bearer <token>`, verified the same way. Rate limits keep working because they count per user. This is a small web change, due in Phase 4, and must be deployed before mobile directions work.
 
 ### 5.3 Accounts and email links
 - Guest sign-in, email sign-in and "Save your account" use the same Supabase calls.
@@ -183,4 +183,4 @@ Defaults apply unless you change them.
 4. **Google sign-in:** *leave out of the first release*. It's off on the web by default, and this avoids the Apple sign-in work.
 5. **App name and ID:** "Pinpoint" may already be taken in the stores. The app ID can't change after release, so choose it before Phase 6.
 
-**Next step:** Phase 0.
+**Next step:** test Phases 0 and 1 on a phone, then Phase 2.
