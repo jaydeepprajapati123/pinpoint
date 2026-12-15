@@ -8,7 +8,9 @@ Share live location with a group in a room, pin places with messages, get direct
 - Guest-first accounts with an optional **Save your account** upgrade (email + password on the same user, so rooms and pins carry over), sign-in on other devices, forgot/reset password, and reminders for guests who own rooms.
 - Pins with messages: right-click / long-press the map (or **Add pin**), pick an icon and color, keep it private or share it with the room. Shared pins appear for everyone live.
 - Directions to any pin you can see: car, walk or bike, drawn on the map with distance, ETA and turn-by-turn steps.
-- Stop suggestions along a route (food, coffee, fuel, EV charging, hotel, restroom, ATM, pharmacy), ranked by real detour time; add one and the route goes through it.- Works as an installable app (PWA manifest + icons), phone-friendly room layout, error and 404 pages, shared rate limits, security headers, and Playwright tests with two real users.
+- Stop suggestions along a route (food, coffee, fuel, EV charging, hotel, restroom, ATM, pharmacy), ranked by real detour time; add one and the route goes through it.
+- Meetups: suggest fair places to meet, vote on them in a popup, then see everyone's way there, with shared trips for people who start near each other.
+- Works as an installable app (PWA manifest + icons), phone-friendly room layout, error and 404 pages, shared rate limits, security headers, and Playwright tests with two real users.
 
 ## Setup
 
@@ -187,6 +189,16 @@ The app is ready to deploy; these steps need your accounts, so they're yours to 
 - Ranking: smallest detour, then closeness to the chosen point, with a small bonus for known opening hours (OpenStreetMap has no ratings). The top 5 appear in the panel and as numbered markers.
 - **Add** saves the place as a pin (shared with the room if the destination pin is shared) and re-routes through it; up to 3 stops. Removing a stop from the route keeps its pin.
 - Signed-in users only, 6 searches per minute per user, results cached 15 minutes.
+
+## How meetups work
+
+- With two or more people on the map, **Meet in the middle** finds cafés or restaurants that keep the longest trip short. If there's too little near the middle, it looks three times further out.
+- **Ask everyone to vote** pins the top places (up to 4) for the room and opens a popup for every member. Closing it leaves a banner to come back to; while navigating, it waits until you're done.
+- One vote each, changeable. The vote ends by itself once everyone in the room has voted, or when the person who asked or the room owner ends it. Ties go to the fairer place. The places that lost are unpinned.
+- A meetup vote is a normal pin poll with a fixed question (`MEETUP_QUESTION`), so it needs no migration beyond `20261128030000_polls.sql`. It's shown for 12 hours, or until someone who can end it does.
+- Then everyone sees **everyone's way there** on the map: one line per trip in the member's colour, by car, on foot or by bike. Only people sharing their location have one. Trips update as people move (at most once a minute).
+- **Going together:** people within 1 km of each other get one shared trip, drawn in two colours: the first sets off and picks up the others (up to 4 people). It's only suggested if nobody arrives more than 5 minutes (or 25%) later than on their own. Whoever sets off first can start directions that go via the pick-ups.
+- `POST /api/meet/trips` plans all trips at once (one travel-time table, then one route per trip): 8 requests per minute per user, cached 5 minutes, and people asking for the same thing at the same moment share one computation. Positions are sent to the routing provider without names or ids.
 
 ## Project layout
 

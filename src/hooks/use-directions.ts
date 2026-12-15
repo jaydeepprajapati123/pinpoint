@@ -7,8 +7,18 @@ import { geolocationErrorMessage, getCurrentPosition, isGeolocationError } from 
 import { MAX_VIA, type Route, type TravelMode } from "@pinpoint/core/routing/types";
 
 export type DirectionsTarget = { pinId: string; title: string; lat: number; lng: number };
-/** A stop on the way; each one is also saved as a pin. */
+/** A stop on the way; each one is also saved as a pin, except people you pick up. */
 export type RouteStop = { pinId: string; title: string; lat: number; lng: number };
+
+const PICK_UP = "member:";
+/** A stop to pick up another member, where they are right now. */
+export const pickUpStop = (userId: string, name: string, at: LatLng): RouteStop => ({
+  pinId: `${PICK_UP}${userId}`,
+  title: `Pick up ${name}`,
+  lat: at.lat,
+  lng: at.lng,
+});
+export const isPickUp = (pinId: string) => pinId.startsWith(PICK_UP);
 
 type Busy = { status: "locating" | "loading"; target: DirectionsTarget; stops: RouteStop[] };
 
@@ -92,9 +102,9 @@ export function useDirections(myLocation: LatLng | null) {
 
   /** Directions to `next`; pass `travelMode` to switch mode at the same time (e.g. joining a convoy). */
   const start = useCallback(
-    (next: DirectionsTarget, travelMode?: TravelMode) => {
+    (next: DirectionsTarget, travelMode?: TravelMode, via: RouteStop[] = []) => {
       if (travelMode) setModeState(travelMode);
-      void run(next, [], travelMode ?? mode);
+      void run(next, via.slice(0, MAX_VIA), travelMode ?? mode);
     },
     [run, mode],
   );

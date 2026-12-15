@@ -58,6 +58,14 @@ type Selection = { kind: "member" | "pin" | "suggestion"; id: string };
 /** Fly to a member or pin and open its popup; `nonce` lets the same thing be focused twice. */
 export type MapFocus = (Selection & { nonce: number }) | null;
 
+/** Everyone's way to the meetup, drawn together. */
+export type MapTrips = {
+  /** One line per trip, in the colours of the people on it (two or more: they travel together). */
+  lines: { coordinates: [number, number][]; colors: string[] }[];
+  /** The map frames the trips whenever this changes. */
+  frameKey: string;
+};
+
 type Props = {
   people: MapPerson[];
   pins: MapPin[];
@@ -74,6 +82,8 @@ type Props = {
   onReact?: (pin: Pin, emoji: ReactionEmoji, on: boolean) => void;
   /** Route to draw; the map re-frames whenever `nonce` changes. */
   route: { coordinates: [number, number][]; nonce: number } | null;
+  /** Everyone's trips to the meetup; hidden while a route of your own is shown. */
+  trips: MapTrips | null;
   /** Suggested stops to show; the map frames them whenever `nonce` changes. */
   suggestions: { items: StopSuggestion[]; target: { lat: number; lng: number }; nonce: number } | null;
   /** Null when no more stops can be added. */
@@ -120,6 +130,8 @@ const CLOSE_ZOOM = 15;
 const CLUSTER_PX = 44;
 /** From this zoom up, everyone gets their own bubble even if they overlap. */
 const NO_CLUSTER_ZOOM = 18;
+/** Space between the lines of trips on the same road (px). */
+const TRIP_GAP_PX = 7;
 /** Accuracy circles bigger than this are more noise than help. */
 const MAX_ACCURACY_CIRCLE_M = 2_000;
 
@@ -163,6 +175,7 @@ function RoomMapView({
   onDirections,
   onReact,
   route,
+  trips,
   suggestions,
   onAddSuggestion,
   insets,
@@ -258,6 +271,25 @@ function RoomMapView({
     [route],
   );
 
+  // Trips run side by side where they share a road (usually the last stretch), so each stays visible.
+  const tripLines = useMemo<FeatureCollection<LineString> | null>(
+    () =>
+      trips && {
+        type: "FeatureCollection",
+        features: trips.lines.map(({ coordinates, colors }, i) => ({
+          type: "Feature",
+          properties: {
+            color: colors[0],
+            // Avatar colours can repeat; a shared trip should still look shared.
+            second: colors.length > 1 ? (colors.find((c) => c !== colors[0]) ?? "#ffffff") : "",
+            offset: (i - (trips.lines.length - 1) / 2) * TRIP_GAP_PX,
+          },
+          geometry: { type: "LineString", coordinates },
+        })),
+      },
+    [trips],
+  );
+
   const points = [...people.map((p) => p.location), ...pins.map((p) => p.pin)];
 
   /** Frames every member and pin. */
@@ -304,6 +336,24 @@ function RoomMapView({
     // Only when a new route arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, routeNonce]);
+
+  // Frame everyone's trips when they first appear (not each time they're updated).
+  const tripsFrameKey = trips?.frameKey;
+  useEffect(() => {
+    const map = mapRef.current;
+    const line = trips?.lines.flatMap((t) => t.coordinates) ?? [];
+    if (!loaded || !map || navigating || line.length < 2) return;
+    let [west, south, east, north] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [lng, lat] of line) {
+      west = Math.min(west, lng);
+      south = Math.min(south, lat);
+      east = Math.max(east, lng);
+      north = Math.max(north, lat);
+    }
+    map.fitBounds([west, south, east, north], { padding: FIT_PADDING, maxZoom: 16 });
+    // Only for a new meetup or travel mode.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, tripsFrameKey]);
 
   // Frame each new set of suggestions together with the spot they were searched around.
   const suggestionsNonce = suggestions?.nonce;
@@ -628,6 +678,43 @@ function RoomMapView({
               type="line"
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{ "line-color": "#3b82f6", "line-width": 8 }}
+            />
+          </Source>
+        )}
+
+        {!navigating && !routeLine && tripLines && (
+          <Source id="trips" type="geojson" data={tripLines}>
+            <Layer
+              id="trips-casing"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": "#ffffff",
+                "line-width": ["case", ["==", ["get", "second"], ""], 8, 11],
+                "line-offset": ["get", "offset"],
+              }}
+            />
+            <Layer
+              id="trips-line"
+              type="line"
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": ["get", "color"],
+                "line-width": ["case", ["==", ["get", "second"], ""], 5, 8],
+                "line-offset": ["get", "offset"],
+              }}
+            />
+            {/* Travelling together: dashes in another person's colour. */}
+            <Layer
+              id="trips-together"
+              type="line"
+              filter={["!=", ["get", "second"], ""]}
+              paint={{
+                "line-color": ["get", "second"],
+                "line-width": 8,
+                "line-offset": ["get", "offset"],
+                "line-dasharray": [1.5, 1.5],
+              }}
             />
           </Source>
         )}
