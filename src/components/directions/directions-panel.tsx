@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { DirectionsState } from "@/hooks/use-directions";
+import type { DirectionsState } from "@pinpoint/core/use-directions";
 import { formatArrival, formatDistance, formatDuration } from "@pinpoint/core/directions";
 import { TRAVEL_MODES, type Maneuver, type TravelMode } from "@pinpoint/core/routing/types";
 import { cn } from "@/lib/utils";

@@ -1,28 +1,19 @@
 "use client";
 
 import { Coffee, Loader2, MapPinPlus, Users, Utensils, Vote } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatDistance } from "@pinpoint/core/directions";
-import { friendlyError } from "@pinpoint/core/errors";
-import { fetchMeetingPlaces } from "@pinpoint/core/meet/client";
 import type { MeetCategory, MeetPlace } from "@pinpoint/core/meet/meet";
 import { MEETUP_PLACES } from "@pinpoint/core/meet/meetup";
+import { useMeetingPlaces, type MeetPerson } from "@pinpoint/core/meet/use-meeting-places";
 import { POLL_MIN_OPTIONS } from "@pinpoint/core/polls";
 import { cn } from "@/lib/utils";
-
-export type MeetPerson = { userId: string; name: string; lat: number; lng: number };
 
 const CATEGORY_UI: Record<MeetCategory, { label: string; Icon: typeof Coffee }> = {
   coffee: { label: "Café", Icon: Coffee },
   food: { label: "Restaurant", Icon: Utensils },
 };
-
-type State =
-  | { status: "idle" }
-  | { status: "loading"; category: MeetCategory }
-  | { status: "ready"; category: MeetCategory; places: MeetPlace[]; people: MeetPerson[] }
-  | { status: "error"; category: MeetCategory; message: string };
 
 /**
  * Suggests cafés or restaurants that keep everyone's trip (as the crow flies) about equally short, and
@@ -42,30 +33,9 @@ export function MeetingPoint({
   /** One vote at a time. */
   voteRunning: boolean;
 }) {
-  const [state, setState] = useState<State>({ status: "idle" });
+  const { state, search } = useMeetingPlaces(people);
   const [pinning, setPinning] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
-  const abort = useRef<AbortController | null>(null);
-
-  const search = async (category: MeetCategory) => {
-    abort.current?.abort();
-    const controller = new AbortController();
-    abort.current = controller;
-    const snapshot = people;
-    setState({ status: "loading", category });
-    try {
-      const result = await fetchMeetingPlaces(
-        { points: snapshot.map(({ lat, lng }) => ({ lat, lng })), category },
-        controller.signal,
-      );
-      if (!controller.signal.aborted) {
-        setState({ status: "ready", category, places: result.places, people: snapshot });
-      }
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setState({ status: "error", category, message: friendlyError(err) });
-    }
-  };
 
   const pin = async (place: MeetPlace, category: MeetCategory) => {
     setPinning(place.id);
@@ -125,7 +95,6 @@ export function MeetingPoint({
         {state.status === "ready" && state.places.length > 0 && (
           <ul className="flex flex-col divide-y">
             {state.places.map((place, i) => {
-              const farthest = farthestPerson(place, state.people);
               return (
                 <li key={place.id} className="flex items-center gap-2 py-2 first:pt-0 last:pb-0">
                   <span
@@ -140,7 +109,7 @@ export function MeetingPoint({
                     <span className="block truncate text-sm font-medium">{place.name}</span>
                     <span className="block truncate text-xs text-muted-foreground">
                       Longest trip {formatDistance(place.maxM)}
-                      {farthest && ` (${farthest})`}
+                      {place.farthest && ` (${place.farthest})`}
                       {place.detail && ` · ${place.detail}`}
                     </span>
                   </span>
@@ -177,9 +146,4 @@ export function MeetingPoint({
       </div>
     </section>
   );
-}
-
-function farthestPerson(place: MeetPlace, people: MeetPerson[]): string | null {
-  const i = place.distancesM.indexOf(place.maxM);
-  return people[i]?.name ?? null;
 }

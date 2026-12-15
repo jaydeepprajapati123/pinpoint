@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { StopFinderState } from "@/hooks/use-stop-finder";
+import type { StopFinderState } from "@pinpoint/core/use-stop-finder";
 import { formatDistance } from "@pinpoint/core/directions";
 import { STOP_CATEGORIES, STOP_CATEGORY_META, type StopCategory } from "@pinpoint/core/stops/categories";
 import { formatDetour, stopTargetOptions } from "@pinpoint/core/stops/client";

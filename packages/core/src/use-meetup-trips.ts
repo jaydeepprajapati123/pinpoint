@@ -49,7 +49,7 @@ export function useMeetupTrips(meetup: (LatLng & { id: string }) | null, people:
   useEffect(() => {
     if (!key || !who) return;
     const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
+    const timer = setTimeout(async () => {
       const { meetup: to, people: travellers } = latest.current;
       if (!to || travellers.length === 0) return;
       // Same order for everyone, so the server can answer the whole room from its cache.
@@ -77,7 +77,7 @@ export function useMeetupTrips(meetup: (LatLng & { id: string }) | null, people:
       }
     }, SETTLE_MS);
     return () => {
-      window.clearTimeout(timer);
+      clearTimeout(timer);
       controller.abort();
       setLoading(false);
     };
@@ -92,8 +92,8 @@ export function useMeetupTrips(meetup: (LatLng & { id: string }) | null, people:
   const loadedAt = current?.at ?? 0;
   useEffect(() => {
     if (!moved) return;
-    const timer = window.setTimeout(refresh, Math.max(0, loadedAt + REFRESH_EVERY_MS - Date.now()));
-    return () => window.clearTimeout(timer);
+    const timer = setTimeout(refresh, Math.max(0, loadedAt + REFRESH_EVERY_MS - Date.now()));
+    return () => clearTimeout(timer);
   }, [moved, loadedAt, refresh]);
 
   return {

@@ -13,6 +13,8 @@ export type Platform = {
   getSiteUrl: () => string;
   /** Runs while the current session still works, before signing out or in as someone else. */
   beforeSessionEnds?: () => Promise<void>;
+  /** For the website's API routes, where the app can't rely on cookies. Null when signed out. */
+  getAccessToken?: () => Promise<string | null>;
 };
 
 let platform: Platform | undefined;

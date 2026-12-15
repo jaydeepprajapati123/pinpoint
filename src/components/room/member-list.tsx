@@ -3,7 +3,7 @@
 import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Crown, Navigation, UserMinus } from "lucide-react";
 import { useState } from "react";
 import { MemberAvatar } from "@/components/member-avatar";
-import { etaText } from "@/components/pins/pin-details";
+import { etaText } from "@pinpoint/core/eta";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { LatLng } from "@pinpoint/core/geo/distance";

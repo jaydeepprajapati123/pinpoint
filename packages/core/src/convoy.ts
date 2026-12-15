@@ -1,3 +1,4 @@
+import { formatDistance } from "@pinpoint/core/directions";
 import type { EtaShare } from "@pinpoint/core/eta";
 
 /**
@@ -26,4 +27,36 @@ export function stragglers(
     const lag = convoyLag(leader, eta);
     return lag !== null && lag > BEHIND_AFTER_S ? [{ userId, lagS: lag }] : [];
   });
+}
+
+/** Where you are in a convoy: following its leader, or leading it. */
+export type ConvoyStatus = {
+  role: "following" | "leading";
+  /** The leader (following) or whoever is furthest behind (leading). */
+  otherId: string | null;
+  /** Metres between you and them along the route; positive: they're ahead of you. */
+  gapM: number | null;
+};
+
+/** Closer than this (m) counts as driving together. */
+const TOGETHER_M = 150;
+
+/** "Arjun is 1.2 km ahead" */
+export function convoyText({ role, gapM }: ConvoyStatus, otherName: string | null): string {
+  const gap = gapM === null ? null : Math.abs(gapM);
+  const together = gap !== null && gap < TOGETHER_M;
+  if (role === "leading") {
+    if (!otherName) return "Leading · no one following yet";
+    if (gap === null || together) return "Leading · everyone is with you";
+    return `Leading · ${otherName} is ${formatDistance(gap)} behind`;
+  }
+  if (!otherName) return "Following the convoy";
+  if (gap === null || gapM === null) return `Following ${otherName}`;
+  if (together) return `With ${otherName}`;
+  return `${otherName} is ${formatDistance(gap)} ${gapM > 0 ? "ahead" : "behind"}`;
+}
+
+/** The gap as a position (0 to 1) on a 5 km scale, never quite touching either end. */
+export function convoyGapAt(gapM: number | null): number {
+  return gapM === null ? 0.5 : 0.12 + 0.76 * Math.min(1, Math.abs(gapM) / 5000);
 }

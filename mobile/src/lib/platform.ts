@@ -10,4 +10,6 @@ setPlatform({
   getSiteUrl,
   // Signing out, or in as someone else, must not leave this phone sharing in the old account's rooms.
   beforeSessionEnds: stopAllSharing,
+  // Renews the token first when it has expired.
+  getAccessToken: async () => (await getSupabaseClient().auth.getSession()).data.session?.access_token ?? null,
 });

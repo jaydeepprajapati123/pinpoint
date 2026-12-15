@@ -1,6 +1,6 @@
 import { Globe, Lock, Navigation, Pencil, Route, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { formatDuration } from "@pinpoint/core/directions";
+import { etaText } from "@pinpoint/core/eta";
 import { REACTIONS, type ReactionEmoji, type ReactionSummary } from "@pinpoint/core/reactions";
 import { cn } from "@/lib/utils";
 import { formatAgo } from "@pinpoint/core/geo/freshness";
@@ -112,10 +112,4 @@ export function PinDetails({
       </div>
     </div>
   );
-}
-
-/** "12 min away", or "arriving" in the last half-minute. */
-export function etaText(arriveAt: number, now: number): string {
-  const s = (arriveAt - now) / 1000;
-  return s <= 30 ? "arriving" : `${formatDuration(s)} away`;
 }

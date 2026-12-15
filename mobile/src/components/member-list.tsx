@@ -1,3 +1,4 @@
+import { etaText } from "@pinpoint/core/eta";
 import type { LatLng } from "@pinpoint/core/geo/distance";
 import { formatAgo, freshness } from "@pinpoint/core/geo/freshness";
 import type { MemberLocation } from "@pinpoint/core/locations";
@@ -16,6 +17,7 @@ export function MemberList({
   locations,
   online,
   approximate,
+  headingTo,
   places,
   now,
   onFocus,
@@ -27,6 +29,8 @@ export function MemberList({
   online: ReadonlySet<string>;
   /** Members sharing a ~500 m area on purpose. */
   approximate: ReadonlySet<string>;
+  /** Where people who share their arrival time are going. */
+  headingTo: Record<string, { title: string; arriveAt: number }>;
   /** Pins you can see, to say "At Café" when someone is there. */
   places: Pin[];
   now: number;
@@ -48,6 +52,7 @@ export function MemberList({
         const location = m.is_sharing ? locations[m.user_id] : undefined;
         const state = location ? freshness(location.updatedAt, now) : null;
         const isOnline = isMe || online.has(m.user_id);
+        const heading = headingTo[m.user_id];
         const where = whereText({
           isMe,
           sharing: m.is_sharing,
@@ -83,9 +88,15 @@ export function MemberList({
                   {isMe && " (you)"}
                   {m.role === "owner" && " · owner"}
                 </Text>
-                <Text className="text-sm text-muted-foreground" numberOfLines={1}>
-                  {where}
-                </Text>
+                {heading ? (
+                  <Text className="text-sm font-medium text-primary" numberOfLines={1}>
+                    Heading to {heading.title} · {etaText(heading.arriveAt, now)}
+                  </Text>
+                ) : (
+                  <Text className="text-sm text-muted-foreground" numberOfLines={1}>
+                    {where}
+                  </Text>
+                )}
               </View>
               {location && (
                 <Text className={`text-sm ${state === "live" ? "font-semibold text-live" : "text-muted-foreground"}`}>

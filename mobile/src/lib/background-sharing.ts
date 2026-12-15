@@ -6,6 +6,7 @@ import { AppState, PermissionsAndroid, Platform } from "react-native";
 import { SEND_POLICY, type Fix } from "@pinpoint/core/geo/throttle";
 import { sendLocation, setSharing } from "@pinpoint/core/locations";
 import { getSupabase } from "@pinpoint/core/platform";
+import { LocateError } from "@pinpoint/core/geo/locate-error";
 import { fixFromPhone } from "./fix";
 import { createShareEngine, type Share } from "./share-engine";
 import { newStats, recordFailed, recordSent, type ShareStats } from "./share-stats";
@@ -128,18 +129,24 @@ async function stopUpdates() {
   if (await Location.hasStartedLocationUpdatesAsync(TASK)) await Location.stopLocationUpdatesAsync(TASK);
 }
 
-export class LocationBlockedError extends Error {
+export class LocationBlockedError extends LocateError {
   constructor() {
     super("Location access is off. Allow it for Pinpoint in your phone's settings, then try again.");
     this.name = "LocationBlockedError";
   }
 }
 
+/** Asks the person for access if they haven't decided yet. */
+export async function askForLocation(): Promise<Location.LocationPermissionResponse> {
+  const permission = await Location.requestForegroundPermissionsAsync();
+  if (!permission.granted) throw new LocationBlockedError();
+  return permission;
+}
+
 async function askPermissions() {
   // "While using the app" is enough: sharing always starts from a visible screen, and Android keeps it
   // alive with a notification.
-  const location = await Location.requestForegroundPermissionsAsync();
-  if (!location.granted) throw new LocationBlockedError();
+  await askForLocation();
   // Optional: without it Android hides the "Sharing your location" notification, but sharing works.
   if (Platform.OS === "android" && Number(Platform.Version) >= 33) {
     await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
@@ -192,6 +199,12 @@ export async function endExpiredSharing(): Promise<void> {
   if (shares.get().length === 0) return;
   await engine.endExpired();
   if (shares.get().length === 0) await stopUpdates();
+}
+
+/** Ends sharing that was meant to last until you arrive. Tried again later if the server can't be reached. */
+export async function finishSharing(roomId: string): Promise<void> {
+  shares.set(shares.get().map((s) => (s.roomId === roomId ? { ...s, until: Date.now(), untilArrival: false } : s)));
+  await endExpiredSharing();
 }
 
 /** On opening the app: the phone may have restarted or killed the task while sharing was on. */

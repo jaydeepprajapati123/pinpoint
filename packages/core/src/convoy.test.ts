@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BEHIND_AFTER_S, convoyLag, stragglers } from "./convoy";
+import { BEHIND_AFTER_S, convoyGapAt, convoyLag, convoyText, stragglers } from "./convoy";
 import type { EtaShare } from "./eta";
 
 const eta = (pinId: string, arriveAt: number): EtaShare => ({ pinId, arriveAt, remainingM: 1000, mode: "car", sentAt: 0 });
@@ -21,5 +21,30 @@ describe("convoy", () => {
     };
     expect(stragglers("lead", etas)).toEqual([{ userId: "far", lagS: BEHIND_AFTER_S + 60 }]);
     expect(stragglers("nobody", etas)).toEqual([]);
+  });
+});
+
+describe("convoyText", () => {
+  const following = (gapM: number | null) => convoyText({ role: "following", otherId: "a", gapM }, "Arjun");
+  const leading = (gapM: number | null) => convoyText({ role: "leading", otherId: "a", gapM }, "Arjun");
+
+  it("says where the leader is", () => {
+    expect(following(1200)).toBe("Arjun is 1.2 km ahead");
+    expect(following(-400)).toBe("Arjun is 400 m behind");
+    expect(following(100)).toBe("With Arjun");
+    expect(following(null)).toBe("Following Arjun");
+  });
+
+  it("tells the leader who is furthest behind", () => {
+    expect(leading(-2500)).toBe("Leading · Arjun is 2.5 km behind");
+    expect(leading(-100)).toBe("Leading · everyone is with you");
+    expect(convoyText({ role: "leading", otherId: null, gapM: null }, null)).toBe("Leading · no one following yet");
+  });
+});
+
+describe("convoyGapAt", () => {
+  it("stays on the scale", () => {
+    expect(convoyGapAt(0)).toBeCloseTo(0.12);
+    expect(convoyGapAt(-90_000)).toBeCloseTo(0.88);
   });
 });

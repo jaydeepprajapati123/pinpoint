@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DirectionsError, fetchDirections } from "@pinpoint/core/directions";
 import { distanceMeters, type LatLng } from "@pinpoint/core/geo/distance";
-import { geolocationErrorMessage, getCurrentPosition, isGeolocationError } from "@/lib/geo/geolocation";
+import { LocateError } from "@pinpoint/core/geo/locate-error";
 import { MAX_VIA, type Route, type TravelMode } from "@pinpoint/core/routing/types";
 
 export type DirectionsTarget = { pinId: string; title: string; lat: number; lng: number };
@@ -44,9 +44,9 @@ function orderStops(from: LatLng, stops: RouteStop[]): RouteStop[] {
 
 /**
  * Directions from you to a pin, optionally through stops. Uses your live position when you're
- * sharing; otherwise asks the browser for your location once (nothing is sent to the room).
+ * sharing; otherwise asks the device for your location once (nothing is sent to the room).
  */
-export function useDirections(myLocation: LatLng | null) {
+export function useDirections(myLocation: LatLng | null, locate: () => Promise<LatLng>) {
   const [state, setState] = useState<DirectionsState>({ status: "idle" });
   const [mode, setModeState] = useState<TravelMode>("car");
   const abort = useRef<AbortController | null>(null);
@@ -66,12 +66,7 @@ export function useDirections(myLocation: LatLng | null) {
         let origin = from ?? myLocationRef.current;
         if (!origin) {
           setState({ status: "locating", target, stops });
-          const position = await getCurrentPosition({
-            enableHighAccuracy: true,
-            maximumAge: 30_000,
-            timeout: 20_000,
-          });
-          origin = { lat: position.coords.latitude, lng: position.coords.longitude };
+          origin = await locate();
         }
         if (controller.signal.aborted) return;
         const ordered = orderStops(origin, stops);
@@ -85,15 +80,14 @@ export function useDirections(myLocation: LatLng | null) {
         }
       } catch (err) {
         if (controller.signal.aborted) return;
-        const message = isGeolocationError(err)
-          ? geolocationErrorMessage(err)
-          : err instanceof DirectionsError
+        const message =
+          err instanceof LocateError || err instanceof DirectionsError
             ? err.message
             : "Couldn't get directions. Try again.";
         setState({ status: "error", target, stops, message });
       }
     },
-    [],
+    [locate],
   );
 
   const target = state.status === "idle" ? null : state.target;

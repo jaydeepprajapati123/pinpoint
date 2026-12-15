@@ -6,9 +6,9 @@ import { ModeChips } from "@/components/directions/directions-panel";
 import { PinIcon } from "@/components/pins/pin-icon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { RoomTrip, TripPerson } from "@/hooks/use-meetup-trips";
+import type { RoomTrip, TripPerson } from "@pinpoint/core/use-meetup-trips";
 import { formatArrival, formatDistance, formatDuration } from "@pinpoint/core/directions";
-import { distanceMeters } from "@pinpoint/core/geo/distance";
+import { howFarText, togetherText } from "@pinpoint/core/meet/text";
 import type { Pin } from "@pinpoint/core/pins";
 import { tallyPoll, type Poll } from "@pinpoint/core/polls";
 import type { TravelMode } from "@pinpoint/core/routing/types";
@@ -100,7 +100,7 @@ export function MeetupDialog({
                   <span className="relative min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">{pin.title}</span>
                     <span className="line-clamp-2 text-xs text-muted-foreground">
-                      {howFar(pin, people, currentUserId, who) ?? pin.message}
+                      {howFarText(pin, people, currentUserId, (id) => who(id).name) ?? pin.message}
                     </span>
                   </span>
                   <span className="relative flex shrink-0 items-center gap-1.5">
@@ -158,20 +158,6 @@ export function MeetupDialog({
       </DialogContent>
     </Dialog>
   );
-}
-
-/** "1.2 km from you · farthest: Bob, 3.4 km", as the crow flies. */
-function howFar(pin: Pin, people: TripPerson[], currentUserId: string, who: Who): string | null {
-  const distances = people
-    .map((p) => ({ userId: p.userId, m: distanceMeters(p, pin) }))
-    .sort((a, b) => b.m - a.m);
-  const mine = distances.find((d) => d.userId === currentUserId);
-  const farthest = distances[0];
-  const parts = [
-    mine && `${formatDistance(mine.m)} from you`,
-    farthest && farthest !== mine && `farthest: ${who(farthest.userId).name}, ${formatDistance(farthest.m)}`,
-  ].filter(Boolean);
-  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 /** Over the map while a vote is running and its popup is closed. */
@@ -302,7 +288,7 @@ export function MeetupPlan({
                       </span>
                       {trip.userIds.length > 1 && (
                         <span className="block text-xs text-muted-foreground">
-                          {togetherText(trip, currentUserId, name)}
+                          {togetherText(trip, currentUserId, (id) => who(id).name)}
                         </span>
                       )}
                     </span>
@@ -358,17 +344,4 @@ export function MeetupPlan({
       </div>
     </section>
   );
-}
-
-/** "Alice sets off first and meets you after 3 min." */
-function togetherText(trip: RoomTrip, currentUserId: string, name: (id: string) => string): string {
-  const [first, ...rest] = trip.userIds;
-  let elapsedS = 0;
-  const joins = rest.map((id, i) => {
-    elapsedS += trip.legs[i]?.durationS ?? 0;
-    const after = elapsedS < 30 ? "right away" : `after ${formatDuration(elapsedS)}`;
-    return `${id === currentUserId ? "you" : name(id)} ${after}`;
-  });
-  const iGoFirst = first === currentUserId;
-  return `${name(first)} ${iGoFirst ? "set" : "sets"} off first and ${iGoFirst ? "meet" : "meets"} ${joins.join(", then ")}.`;
 }

@@ -1,6 +1,8 @@
+import { etaText } from "@pinpoint/core/eta";
 import { formatAgo } from "@pinpoint/core/geo/freshness";
 import type { Pin } from "@pinpoint/core/pins";
 import { REACTIONS, type ReactionEmoji, type ReactionSummary } from "@pinpoint/core/reactions";
+import Navigation from "lucide-react-native/icons/navigation";
 import X from "lucide-react-native/icons/x";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { IconButton } from "./icon";
@@ -13,9 +15,11 @@ export function PinCard({
   authorName,
   isMine,
   canDelete,
+  onTheWay,
   reactions,
   now,
   onReact,
+  onDirections,
   onEdit,
   onDelete,
   onClose,
@@ -24,10 +28,13 @@ export function PinCard({
   authorName: string;
   isMine: boolean;
   canDelete: boolean;
+  /** Others navigating here. */
+  onTheWay: { userId: string; name: string; color: string; arriveAt: number }[];
   /** Undefined when reactions aren't set up in the database. */
   reactions: ReactionSummary[] | undefined;
   now: number;
   onReact: (emoji: ReactionEmoji, on: boolean) => void;
+  onDirections: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onClose: () => void;
@@ -54,6 +61,19 @@ export function PinCard({
             {pin.message}
           </Text>
         </ScrollView>
+      )}
+      {onTheWay.length > 0 && (
+        <View accessibilityLabel="On the way here" className="gap-1 pr-2">
+          {onTheWay.map((p) => (
+            <View key={p.userId} className="flex-row items-center gap-2">
+              <Navigation size={14} color={p.color} />
+              <Text className="flex-1 text-sm font-medium text-card-foreground" numberOfLines={1}>
+                {p.name}
+              </Text>
+              <Text className="text-sm text-muted-foreground">{etaText(p.arriveAt, now)}</Text>
+            </View>
+          ))}
+        </View>
       )}
       {reactions && (
         <View className="flex-row flex-wrap gap-1">
@@ -86,16 +106,15 @@ export function PinCard({
           {reacted}
         </Text>
       ) : null}
-      {(isMine || canDelete) && (
-        <View className="flex-row gap-6">
-          {isMine && <TextButton onPress={onEdit}>Edit</TextButton>}
-          {canDelete && (
-            <TextButton danger onPress={onDelete}>
-              {isMine ? "Delete" : "Remove"}
-            </TextButton>
-          )}
-        </View>
-      )}
+      <View className="flex-row gap-6">
+        <TextButton onPress={onDirections}>Directions</TextButton>
+        {isMine && <TextButton onPress={onEdit}>Edit</TextButton>}
+        {canDelete && (
+          <TextButton danger onPress={onDelete}>
+            {isMine ? "Delete" : "Remove"}
+          </TextButton>
+        )}
+      </View>
     </View>
   );
 }

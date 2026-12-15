@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { formatDuration } from "@pinpoint/core/directions";
 import { TRAVEL_MODES, type TravelMode } from "@pinpoint/core/routing/types";
 
 /**
@@ -52,4 +53,10 @@ export function freshEtas(etas: Record<string, EtaShare>, now: number): Record<s
 /** Seconds until arrival, never negative. */
 export function secondsLeft(eta: EtaShare, now: number): number {
   return Math.max(0, (eta.arriveAt - now) / 1000);
+}
+
+/** "12 min away", or "arriving" in the last half-minute. */
+export function etaText(arriveAt: number, now: number): string {
+  const s = (arriveAt - now) / 1000;
+  return s <= 30 ? "arriving" : `${formatDuration(s)} away`;
 }

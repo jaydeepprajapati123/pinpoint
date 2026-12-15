@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 import { friendlyError } from "@pinpoint/core/errors";
 import { currentMeetup, decideMeetup, endMeetup, meetupWinner } from "@pinpoint/core/meet/meetup";
 import type { Pin } from "@pinpoint/core/pins";
+import type { Notify } from "@pinpoint/core/notify";
 import { vote, withdrawVote, type Poll } from "@pinpoint/core/polls";
 
 /** Once everyone has voted, leave this long to change your mind before the vote ends by itself. */
@@ -24,6 +24,7 @@ export function useMeetup({
   currentUserId,
   now,
   onChanged,
+  notify,
 }: {
   roomId: string;
   roomOwnerId: string;
@@ -35,6 +36,7 @@ export function useMeetup({
   now: number;
   /** Your own change went through: reload polls now rather than waiting for the broadcast. */
   onChanged: () => void;
+  notify: Notify;
 }) {
   const meetup = currentMeetup(polls, now);
   const pinIds = useMemo(() => new Set(pins.map((p) => p.id)), [pins]);
@@ -58,13 +60,13 @@ export function useMeetup({
       try {
         await action();
       } catch (err) {
-        toast.error(friendlyError(err));
+        notify(friendlyError(err), "error");
       } finally {
         setBusy(null);
         onChanged();
       }
     },
-    [onChanged],
+    [onChanged, notify],
   );
 
   const decide = useCallback(
@@ -90,8 +92,8 @@ export function useMeetup({
   });
   useEffect(() => {
     if (!closing) return;
-    const timer = window.setTimeout(() => void decideRef.current(closing), DECIDE_AFTER_MS);
-    return () => window.clearTimeout(timer);
+    const timer = setTimeout(() => void decideRef.current(closing), DECIDE_AFTER_MS);
+    return () => clearTimeout(timer);
   }, [closing]);
 
   // Tell everyone who was around for the vote how it ended.
@@ -103,9 +105,9 @@ export function useMeetup({
     if (votingId) watched.current = votingId;
     else if (decidedId && placeTitle && watched.current === decidedId) {
       watched.current = null;
-      toast.success(`You're meeting at ${placeTitle}`, { description: "Everyone's way there is on the map." });
+      notify(`You're meeting at ${placeTitle}`, "success", "Everyone's way there is on the map.");
     }
-  }, [votingId, decidedId, placeTitle]);
+  }, [votingId, decidedId, placeTitle, notify]);
 
   return {
     voting,

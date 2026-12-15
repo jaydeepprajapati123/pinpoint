@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { geolocationErrorMessage, geolocationUnavailableReason } from "@/lib/geo/geolocation";
-import { toFix, type Fix } from "@pinpoint/core/geo/throttle";
+import type { Fix } from "@pinpoint/core/geo/throttle";
 import type { LatLng } from "@pinpoint/core/geo/distance";
 import {
   announceDistances,
@@ -23,9 +22,19 @@ import type { Route, TravelMode } from "@pinpoint/core/routing/types";
 const OFF_ROUTE_FIXES = 3;
 /** Never re-route more often than this. */
 const REROUTE_COOLDOWN_MS = 12_000;
-const MUTE_KEY = "pinpoint:nav-muted";
 
-const NAV_WATCH: PositionOptions = { enableHighAccuracy: true, maximumAge: 1_000, timeout: 20_000 };
+/** What navigation needs from the browser or the phone. Keep it the same object between renders. */
+export type NavigationDevice = {
+  /** Follows your position closely until the returned function is called. `onError` gets a readable reason. */
+  watch: (onFix: (fix: Fix) => void, onError: (message: string) => void) => () => void;
+  /** Says this now, instead of anything still being said. */
+  speak: (text: string) => void;
+  stopSpeaking: () => void;
+  /** Keeps the screen on until the returned function is called. */
+  keepAwake: () => () => void;
+  loadMuted: () => boolean;
+  saveMuted: (muted: boolean) => void;
+};
 
 export type NavStop = { pinId: string; title: string; lat: number; lng: number };
 
@@ -43,7 +52,7 @@ export type NavigationView = {
 };
 
 /**
- * Turn-by-turn navigation along the current route while `active`: follows the device's GPS, works
+ * Turn-by-turn navigation along the current route while `active`: follows the device's position, works
  * out the next maneuver, speaks prompts, keeps the screen awake, and asks for a new route (through
  * the stops you haven't reached yet) when you leave the line.
  */
@@ -55,6 +64,7 @@ export function useNavigation({
   destinationTitle,
   stops,
   onReroute,
+  device,
 }: {
   active: boolean;
   route: Route | null;
@@ -64,22 +74,17 @@ export function useNavigation({
   destinationTitle: string;
   stops: NavStop[];
   onReroute: (from: LatLng, remainingStops: NavStop[]) => void;
+  device: NavigationDevice;
 }) {
   const prepared = useMemo(() => (route ? prepareRoute(route) : null), [route]);
-  /** Latest GPS fix, snapped onto the route that was current when it arrived. */
+  /** Latest position, snapped onto the route that was current when it arrived. */
   const [sample, setSample] = useState<{ fix: Fix; snap: Snap | null; on: PreparedRoute | null } | null>(null);
   const [watchError, setWatchError] = useState<string | null>(null);
   const preparedRef = useRef(prepared);
   useEffect(() => {
     preparedRef.current = prepared;
   }, [prepared]);
-  const [muted, setMuted] = useState(() => {
-    try {
-      return typeof window !== "undefined" && window.localStorage.getItem(MUTE_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [muted, setMuted] = useState(device.loadMuted);
   const [rerouteFor, setRerouteFor] = useState<{ nonce: number | null; at: number } | null>(null);
 
   const hint = useRef<number | undefined>(undefined);
@@ -90,69 +95,34 @@ export function useNavigation({
 
   const speak = useCallback(
     (text: string) => {
-      if (muted || typeof window === "undefined" || !("speechSynthesis" in window)) return;
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 1.02;
-      window.speechSynthesis.speak(utterance);
+      if (!muted) device.speak(text);
     },
-    [muted],
+    [muted, device],
   );
 
   const toggleMute = useCallback(() => {
-    setMuted((m) => {
-      const next = !m;
-      try {
-        window.localStorage.setItem(MUTE_KEY, next ? "1" : "0");
-      } catch {}
-      if (next && "speechSynthesis" in window) window.speechSynthesis.cancel();
-      return next;
-    });
-  }, []);
+    setMuted(!muted);
+    device.saveMuted(!muted);
+    if (!muted) device.stopSpeaking();
+  }, [muted, device]);
 
-  // Watch GPS while navigating (independent of sharing with the room).
+  // Follow your position while navigating (independent of sharing with the room).
   useEffect(() => {
     if (!active) return;
-    if (geolocationUnavailableReason()) return;
-    const id = navigator.geolocation.watchPosition(
-      (p) => {
-        const fix = toFix(p);
-        const on = preparedRef.current;
-        setSample({ fix, snap: on ? snapToRoute(on, fix, hint.current) : null, on });
-        setWatchError(null);
-      },
-      (err) => setWatchError(geolocationErrorMessage(err)),
-      NAV_WATCH,
-    );
+    const stop = device.watch((fix) => {
+      const on = preparedRef.current;
+      setSample({ fix, snap: on ? snapToRoute(on, fix, hint.current) : null, on });
+      setWatchError(null);
+    }, setWatchError);
     return () => {
-      navigator.geolocation.clearWatch(id);
+      stop();
       setSample(null);
+      setWatchError(null);
     };
-  }, [active]);
+  }, [active, device]);
 
-  // Keep the screen on, like a sat-nav. Re-acquired when the page becomes visible again.
-  useEffect(() => {
-    if (!active || typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
-    let lock: WakeLockSentinel | null = null;
-    let cancelled = false;
-    const acquire = () => {
-      if (document.visibilityState !== "visible") return;
-      navigator.wakeLock
-        .request("screen")
-        .then((l) => {
-          if (cancelled) void l.release();
-          else lock = l;
-        })
-        .catch(() => {});
-    };
-    acquire();
-    document.addEventListener("visibilitychange", acquire);
-    return () => {
-      cancelled = true;
-      document.removeEventListener("visibilitychange", acquire);
-      void lock?.release();
-    };
-  }, [active]);
+  // Keep the screen on, like a sat-nav.
+  useEffect(() => (active ? device.keepAwake() : undefined), [active, device]);
 
   // A new route: start fresh from wherever it begins.
   useEffect(() => {
@@ -163,15 +133,13 @@ export function useNavigation({
 
   // Stop talking when navigation ends.
   useEffect(() => {
-    if (active) {
-      lastLeg.current = 0;
-      return;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
-  }, [active]);
+    if (!active) return;
+    lastLeg.current = 0;
+    return () => device.stopSpeaking();
+  }, [active, device]);
 
   const fix = active ? (sample?.fix ?? null) : null;
-  const error = active ? (geolocationUnavailableReason() ?? watchError) : null;
+  const error = active ? watchError : null;
   // A new route arrived since the last fix: snap that fix onto it until the next one comes.
   const snap = useMemo(
     () =>

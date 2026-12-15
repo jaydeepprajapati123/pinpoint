@@ -1,4 +1,5 @@
 import { messagesSince } from "@pinpoint/core/chat";
+import { isMeetup } from "@pinpoint/core/meet/meetup";
 import type { FencePerson } from "@pinpoint/core/geo/geofence";
 import { useArrivalAlerts } from "@pinpoint/core/use-arrival-alerts";
 import type { RoomLive } from "@pinpoint/core/use-room-channel";
@@ -18,6 +19,7 @@ export function useRoomNews({
   nameOf,
   chatOpen,
   openChat,
+  navigating,
   notify,
 }: {
   live: RoomLive;
@@ -27,6 +29,8 @@ export function useRoomNews({
   nameOf: (userId: string) => string;
   chatOpen: boolean;
   openChat: () => void;
+  /** Meetup votes open by themselves, but not now. */
+  navigating: boolean;
   notify: Notify;
 }): { unread: number } {
   const { messages, messagesLoaded, polls, pollsLoaded, pins } = live;
@@ -60,8 +64,11 @@ export function useRoomNews({
     knownPolls.current = new Set([...(known ?? []), ...polls.map((p) => p.id)]);
     if (!known) return;
     const started = polls.find((p) => !known.has(p.id) && p.owner_id !== userId);
-    if (started) notify(`${nameOf(started.owner_id)} started a poll: ${started.question}`);
-  }, [polls, pollsLoaded, userId, nameOf, notify]);
+    if (!started) return;
+    const name = nameOf(started.owner_id);
+    if (!isMeetup(started)) notify(`${name} started a poll: ${started.question}`);
+    else if (navigating) notify(`${name} asked where to meet up. You can vote after navigating.`);
+  }, [polls, pollsLoaded, userId, nameOf, navigating, notify]);
 
   useArrivalAlerts({
     people,

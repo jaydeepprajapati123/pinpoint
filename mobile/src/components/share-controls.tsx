@@ -18,6 +18,7 @@ import { Chips } from "./chips";
 import { Button, ErrorText, Notice } from "./ui";
 
 const KEEP_ON = "Keep on";
+const UNTIL_ARRIVAL = "Until I arrive";
 const EXACT = "Exact";
 const APPROXIMATE = "Approximate (~500 m)";
 
@@ -29,7 +30,7 @@ const PROBLEMS: Record<LocationProblem, string> = {
 
 const endOf = (label: string) => {
   const duration = SHARE_DURATIONS.find((d) => d.label === label);
-  return { label, until: duration ? Date.now() + duration.ms : null };
+  return { label, until: duration ? Date.now() + duration.ms : null, untilArrival: label === UNTIL_ARRIVAL };
 };
 
 export function ShareControls({
@@ -92,7 +93,9 @@ export function ShareControls({
       ? "The room can't see where you are"
       : share.until !== null
         ? `Visible · stops in ${formatTimeLeft(share.until, now)}`
-        : "Visible until you turn it off, even with your phone locked";
+        : share.untilArrival
+          ? "Visible · stops when navigation says you've arrived"
+          : "Visible until you turn it off, even with your phone locked";
 
   return (
     <View className="gap-3">
@@ -129,7 +132,7 @@ export function ShareControls({
 
       <Chips
         label="Stop sharing after"
-        options={[KEEP_ON, ...SHARE_DURATIONS.map((d) => d.label)]}
+        options={[KEEP_ON, ...SHARE_DURATIONS.map((d) => d.label), UNTIL_ARRIVAL]}
         selected={share ? (share.label ?? KEEP_ON) : duration}
         onSelect={changeDuration}
       />

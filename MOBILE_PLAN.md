@@ -2,7 +2,7 @@
 
 Build a native iOS + Android app with the same features as the web app, plus what the web can't do: sharing location with the phone locked, and push alerts. The web app stays live, and both use the same Supabase project, so web and mobile users can be in the same room.
 
-**Status:** Phases 0 to 3 are built but not yet tested on a phone (see [PHASE0](mobile/PHASE0.md), [PHASE1](mobile/PHASE1.md), [PHASE2](mobile/PHASE2.md) and [PHASE3](mobile/PHASE3.md)). Based on the code on `main` and package versions checked on 14 Dec 2026.
+**Status:** Phases 0 to 4 are built but not yet tested on a phone (see [PHASE0](mobile/PHASE0.md), [PHASE1](mobile/PHASE1.md), [PHASE2](mobile/PHASE2.md), [PHASE3](mobile/PHASE3.md) and [PHASE4](mobile/PHASE4.md)). Based on the code on `main` and package versions checked on 14 Dec 2026.
 
 ---
 
@@ -104,7 +104,7 @@ Today, sharing runs inside the open room page. On mobile it becomes an app-wide 
 **Permissions:** aim for "While using the app" with sharing started in the foreground, and ask for "Always" only if testing shows it's needed. "Always" brings stricter store review.
 
 ### 5.2 Login for the API
-`getServerSession()` reads only cookies. Make it also accept `Authorization: Bearer <token>`, verified the same way. Rate limits keep working because they count per user. This is a small web change, due in Phase 4, and must be deployed before mobile directions work.
+`getServerSession()` also accepts `Authorization: Bearer <token>`, verified the same way as the website's cookies. Rate limits keep working because they count per user. **Deploy the website with this change before testing directions in the app.**
 
 ### 5.3 Accounts and email links
 - Guest sign-in, email sign-in and "Save your account" use the same Supabase calls.
@@ -183,4 +183,4 @@ Defaults apply unless you change them.
 4. **Google sign-in:** *leave out of the first release*. It's off on the web by default, and this avoids the Apple sign-in work.
 5. **App name and ID:** "Pinpoint" may already be taken in the stores. The app ID can't change after release, so choose it before Phase 6.
 
-**Next step:** test Phases 0 to 3 on a phone, then Phase 4.
+**Next step:** release the website, make a new Android build and test Phases 0 to 4 on a phone, then Phase 5.

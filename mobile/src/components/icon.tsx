@@ -73,3 +73,33 @@ export function MapButton({
     </Pressable>
   );
 }
+
+/** One of a few choices, with an icon. */
+export function IconChip({
+  icon,
+  label,
+  selected,
+  disabled = false,
+  onPress,
+}: {
+  icon: LucideIcon;
+  label: string;
+  selected: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected, disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      className={`h-11 flex-row items-center gap-2 rounded-full px-4 active:opacity-70 ${selected ? "bg-primary" : "bg-secondary"} ${disabled ? "opacity-50" : ""}`}
+    >
+      <Icon as={icon} size={16} color={selected ? "primary-foreground" : "foreground"} />
+      <Text className={`text-sm font-semibold ${selected ? "text-primary-foreground" : "text-secondary-foreground"}`}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}

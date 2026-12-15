@@ -8,6 +8,8 @@ export type Share = {
   approximate: boolean;
   /** Stop sharing at this time (ms since epoch), or null to share until turned off. */
   until: number | null;
+  /** Stop once navigation says you've arrived. */
+  untilArrival?: boolean;
   /** The chosen duration ("1 h"), to show which one is on. */
   label?: string;
 };
