@@ -28,6 +28,7 @@ export type BatteryInfo = z.infer<typeof batterySchema>;
 export const convoySchema = z.object({
   pinId: z.string().min(1),
   mode: z.enum(TRAVEL_MODES),
+  /** Only tells one convoy from the next, so it's left on the leader's clock. */
   startedAt: z.number().finite(),
 });
 export type ConvoyLead = z.infer<typeof convoySchema>;
@@ -50,6 +51,16 @@ const metaSchema = z.object({
   approximate: optional(z.boolean()),
   convoy: optional(convoySchema),
 });
+
+/** Moves the times in `extras` by `ms`, to send them in server time and show them in this device's. */
+export function shiftTimes<T extends Partial<PresenceExtras>>(extras: T, ms: number): T {
+  const { eta, sos } = extras;
+  return {
+    ...extras,
+    ...(eta && { eta: { ...eta, arriveAt: eta.arriveAt + ms, sentAt: eta.sentAt + ms } }),
+    ...(sos && { sos: { ...sos, at: sos.at + ms } }),
+  };
+}
 
 /**
  * Reads everyone's extras out of a presence state (`{ [userId]: metas[] }`). Someone with the room

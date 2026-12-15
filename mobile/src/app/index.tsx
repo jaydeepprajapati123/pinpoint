@@ -4,6 +4,7 @@ import { formatAgo } from "@pinpoint/core/geo/freshness";
 import { formatRoomCode, roomPath } from "@pinpoint/core/room-code";
 import { createRoom, fetchMyRooms, type MyRoom } from "@pinpoint/core/rooms";
 import { firstError, roomNameSchema } from "@pinpoint/core/schemas";
+import { toDeviceTime } from "@pinpoint/core/server-clock";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -129,7 +130,7 @@ function MyRooms({ userId }: { userId: string }) {
           <Hint>
             {formatRoomCode(room.code)}
             {role === "owner" && " · yours"}
-            {room.last_active_at && ` · active ${formatAgo(Date.parse(room.last_active_at), loaded.at)}`}
+            {room.last_active_at && ` · active ${formatAgo(toDeviceTime(Date.parse(room.last_active_at)), loaded.at)}`}
           </Hint>
         </Pressable>
       ))}

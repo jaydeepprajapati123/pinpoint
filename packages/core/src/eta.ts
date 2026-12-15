@@ -10,7 +10,7 @@ import { TRAVEL_MODES, type TravelMode } from "@pinpoint/core/routing/types";
 /** What a member publishes about where they're heading. */
 export type EtaShare = {
   pinId: string;
-  /** Expected arrival, ms since epoch (sender's clock). */
+  /** Expected arrival, ms since epoch. Sent in server time, shown in the viewer's. */
   arriveAt: number;
   remainingM: number;
   mode: TravelMode;

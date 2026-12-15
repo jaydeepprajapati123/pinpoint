@@ -9,6 +9,7 @@ import {
   tallyPoll,
   type Poll,
 } from "@pinpoint/core/polls";
+import { toServerTime } from "@pinpoint/core/server-clock";
 
 /**
  * A meetup vote is a pin poll with this exact question: the suggested places are shared pins and the
@@ -30,7 +31,7 @@ export function currentMeetup(polls: Poll[], now: number): Poll | null {
   const latest = polls
     .filter(isMeetup)
     .reduce<Poll | null>((a, b) => (a && Date.parse(a.created_at) >= Date.parse(b.created_at) ? a : b), null);
-  return latest && now - Date.parse(latest.created_at) < MEETUP_MAX_AGE_MS ? latest : null;
+  return latest && toServerTime(now) - Date.parse(latest.created_at) < MEETUP_MAX_AGE_MS ? latest : null;
 }
 
 /** The place with the most votes; a tie goes to the better-ranked suggestion. Null without votes. */

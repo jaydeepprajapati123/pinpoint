@@ -2,6 +2,7 @@ import { etaText } from "@pinpoint/core/eta";
 import { formatAgo } from "@pinpoint/core/geo/freshness";
 import type { Pin } from "@pinpoint/core/pins";
 import { REACTIONS, type ReactionEmoji, type ReactionSummary } from "@pinpoint/core/reactions";
+import { toDeviceTime } from "@pinpoint/core/server-clock";
 import Navigation from "lucide-react-native/icons/navigation";
 import X from "lucide-react-native/icons/x";
 import { Pressable, ScrollView, Text, View } from "react-native";
@@ -49,7 +50,7 @@ export function PinCard({
             {pin.title}
           </Text>
           <Text className="text-sm text-muted-foreground" numberOfLines={1}>
-            {isMine ? "You" : authorName} · {formatAgo(Date.parse(pin.created_at), now)}
+            {isMine ? "You" : authorName} · {formatAgo(toDeviceTime(Date.parse(pin.created_at)), now)}
             {pin.visibility === "private" && " · only you can see it"}
           </Text>
         </View>

@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@pinpoint/core/database.types";
 import type { TypedSupabaseClient } from "@pinpoint/core/platform";
+import { fetchWithServerClock } from "@pinpoint/core/server-clock";
 import { AppState } from "react-native";
 import { reconnectRealtime } from "./reconnect";
 import { sessionStorage } from "./session-storage";
@@ -19,6 +20,7 @@ export function getSupabaseClient(): TypedSupabaseClient {
   if (!client) {
     if (!url || !key) throw new Error("Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY.");
     const created = createClient<Database>(url, key, {
+      global: { fetch: fetchWithServerClock },
       auth: { storage: sessionStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
     });
     // Same class, but the shared type resolves to the web app's copy of supabase-js, which TypeScript

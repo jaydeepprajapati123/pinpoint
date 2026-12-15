@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
   fetchMessages,
@@ -12,7 +12,7 @@ import {
 import type { EtaShare } from "@pinpoint/core/eta";
 import { fetchPolls, pollChangedSchema, type Poll } from "@pinpoint/core/polls";
 import { fetchReactions, reactionKey, reactionSchema, type Reaction } from "@pinpoint/core/reactions";
-import { parsePresence, type PresenceExtras } from "@pinpoint/core/presence";
+import { parsePresence, shiftTimes, type PresenceExtras } from "@pinpoint/core/presence";
 import { friendlyError } from "@pinpoint/core/errors";
 import {
   fetchLocations,
@@ -25,11 +25,12 @@ import {
 import { fetchPins, newerPin, pinRemovedSchema, pinRowSchema, type Pin } from "@pinpoint/core/pins";
 import { getSupabase } from "@pinpoint/core/platform";
 import { openChannel } from "@pinpoint/core/realtime";
+import { getServerClockOffset, subscribeServerClock } from "@pinpoint/core/server-clock";
 
 export type ChannelStatus = "connecting" | "live" | "offline";
 
 export type RoomLive = {
-  /** Last-known position per user id. */
+  /** Last-known position per user id. Times here and in `presence` and `etas` are on this device's clock. */
   locations: Record<string, MemberLocation>;
   /** Shared pins plus your own private ones, newest first. */
   pins: Pin[];
@@ -77,6 +78,10 @@ export type RoomLive = {
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
+const CLOCK_CHECK_MS = 10_000;
+/** The clock moving this much against the time that really passed means it was set. */
+const CLOCK_JUMP_MS = 2_000;
+
 function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   if (!(key in record)) return record;
   const next = { ...record };
@@ -90,10 +95,13 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
  * is missed while offline.
  */
 export function useRoomChannel(roomId: string, userId: string): RoomLive {
-  const [locations, setLocations] = useState<Record<string, MemberLocation>>({});
+  // Positions and presence are kept in server time and converted on the way out, so that they stay
+  // comparable when this device's clock is set.
+  const [serverLocations, setLocations] = useState<Record<string, MemberLocation>>({});
   const [pinsById, setPinsById] = useState<Record<string, Pin>>({});
   const [online, setOnline] = useState<ReadonlySet<string>>(EMPTY_SET);
-  const [presence, setPresence] = useState<Record<string, PresenceExtras>>({});
+  const [serverPresence, setPresence] = useState<Record<string, PresenceExtras>>({});
+  const clockOffset = useSyncExternalStore(subscribeServerClock, getServerClockOffset, () => 0);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [reactionsByKey, setReactionsByKey] = useState<Record<string, Reaction>>({});
   const [polls, setPolls] = useState<Poll[]>([]);
@@ -104,7 +112,7 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
   const [chatAvailable, setChatAvailable] = useState(true);
   const [messagesLoaded, setMessagesLoaded] = useState(false);
   const channelRef = useRef<RealtimeChannel | null>(null);
-  /** Your current presence extras, re-sent on every (re)connect. */
+  /** Your current presence extras (server time), re-sent on every (re)connect. */
   const mine = useRef<PresenceExtras>({});
   const [status, setStatus] = useState<ChannelStatus>("connecting");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -193,6 +201,15 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
 
     void load();
 
+    // When this device's clock is set, any request measures it again.
+    const clockDrift = () => Date.now() - performance.now();
+    let drift = clockDrift();
+    const clockTimer = setInterval(() => {
+      const next = clockDrift();
+      if (Math.abs(next - drift) > CLOCK_JUMP_MS) void loadLocations().catch(() => {});
+      drift = next;
+    }, CLOCK_CHECK_MS);
+
     const close = openChannel(
       supabase,
       roomChannelTopic(roomId),
@@ -271,19 +288,32 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       setPolls([]);
       setPollsLoaded(false);
       clearTimeout(pollTimer);
+      clearInterval(clockTimer);
       reloadPollsRef.current = () => {};
       close();
     };
   }, [roomId, userId]);
 
   const updatePresence = useCallback((patch: Partial<PresenceExtras>) => {
-    const next: PresenceExtras = { ...mine.current, ...patch };
+    const next: PresenceExtras = { ...mine.current, ...shiftTimes(patch, getServerClockOffset()) };
     for (const k of Object.keys(next) as (keyof PresenceExtras)[]) if (next[k] === undefined) delete next[k];
     mine.current = next;
     void channelRef.current?.track(presencePayload(next));
   }, []);
   const shareEta = useCallback((eta: EtaShare | null) => updatePresence({ eta: eta ?? undefined }), [updatePresence]);
 
+  const locations = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(serverLocations).map(([id, l]) => [id, { ...l, updatedAt: l.updatedAt - clockOffset }]),
+      ),
+    [serverLocations, clockOffset],
+  );
+  const presence = useMemo(
+    () =>
+      Object.fromEntries(Object.entries(serverPresence).map(([id, extras]) => [id, shiftTimes(extras, -clockOffset)])),
+    [serverPresence, clockOffset],
+  );
   const etas = useMemo(() => {
     const out: Record<string, EtaShare> = {};
     for (const [userId, p] of Object.entries(presence)) if (p.eta) out[userId] = p.eta;

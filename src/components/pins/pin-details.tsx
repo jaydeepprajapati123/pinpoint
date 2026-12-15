@@ -5,6 +5,7 @@ import { REACTIONS, type ReactionEmoji, type ReactionSummary } from "@pinpoint/c
 import { cn } from "@/lib/utils";
 import { formatAgo } from "@pinpoint/core/geo/freshness";
 import type { Pin } from "@pinpoint/core/pins";
+import { toDeviceTime } from "@pinpoint/core/server-clock";
 import { PinIcon } from "./pin-icon";
 
 /** Someone navigating to this pin who is sharing their ETA. */
@@ -57,7 +58,7 @@ export function PinDetails({
         ) : (
           <Lock className="size-3" aria-label="Only you" />
         )}
-        {isMine ? "You" : authorName} · {formatAgo(Date.parse(pin.created_at), now)}
+        {isMine ? "You" : authorName} · {formatAgo(toDeviceTime(Date.parse(pin.created_at)), now)}
         {pin.visibility === "private" && " · only you"}
       </p>
       {onTheWay.length > 0 && (

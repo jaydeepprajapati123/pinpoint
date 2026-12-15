@@ -165,7 +165,7 @@ The app is ready to deploy; these steps need your accounts, so they're yours to 
 - **Delivery:** a trigger on `member_locations` sends each change to the private Realtime channel `room:<room id>` (Broadcast from Database). The `user_id` in each message comes from the database, and clients have no permission to send broadcasts, so a member can't post a position as someone else.
 - **Who can listen:** RLS on `realtime.messages` lets only room members join `room:<id>`, for broadcasts and presence (the online dots).
 - **Late joiners and reconnects** load last-known positions from `member_locations`, then follow the live updates.
-- **Freshness:** a position under 45 s old counts as live; after 5 minutes the marker fades and shows "last seen".
+- **Freshness:** a position under 45 s old counts as live; after 5 minutes the marker fades and shows "last seen". Ages allow for a device whose clock is wrong, measured from the `Date` header on Supabase responses (`packages/core/src/server-clock.ts`).
 - **Known limit:** phones pause location when the screen locks or the browser is in the background, so a member's marker goes stale until they come back. A native wrapper would fix that later (see PLAN.md).
 
 ## How pins work
