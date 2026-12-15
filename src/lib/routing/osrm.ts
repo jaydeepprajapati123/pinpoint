@@ -7,7 +7,7 @@ import {
   type RouteStep,
   type RoutingProvider,
   type TravelMode,
-} from "./types";
+} from "@pinpoint/core/routing/types";
 
 /**
  * OSRM, by default the FOSSGIS servers that openstreetmap.org uses (free, no key, fair-use only).
@@ -24,6 +24,19 @@ const PROFILES: Record<TravelMode, string> = {
 const servicePath = (mode: TravelMode, service: "route" | "table") => PROFILES[mode].replace("{service}", service);
 const coordList = (points: Point[]) => points.map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join(";");
 const HEADERS = { "User-Agent": "Pinpoint/0.1 (group location sharing app)" };
+
+/** Pauses before trying again when the server says we're asking too fast. */
+const RETRY_AFTER_MS = [1_000, 2_500];
+
+/** The public servers answer 429 to short bursts (e.g. a whole room asking at once); wait those out. */
+async function fetchOsrm(url: string, signal: AbortSignal): Promise<Response> {
+  for (const pause of RETRY_AFTER_MS) {
+    const res = await fetch(url, { signal, headers: HEADERS });
+    if (res.status !== 429) return res;
+    await new Promise((resolve) => setTimeout(resolve, pause + Math.random() * 500));
+  }
+  return fetch(url, { signal, headers: HEADERS });
+}
 
 type OsrmStep = {
   distance: number;
@@ -49,7 +62,7 @@ export function createOsrmProvider(baseUrl = FOSSGIS_OSRM_URL): RoutingProvider 
     name: baseUrl === FOSSGIS_OSRM_URL ? "OSRM (FOSSGIS)" : "OSRM",
     async route(request: RouteRequest, signal: AbortSignal) {
       const url = `${baseUrl}/${servicePath(request.mode, "route")}/${coordList(waypointsOf(request))}?overview=full&geometries=geojson&steps=true`;
-      const res = await fetch(url, { signal, headers: HEADERS });
+      const res = await fetchOsrm(url, signal);
       const body = (await res.json().catch(() => null)) as OsrmResponse | null;
       if (body?.code === "NoRoute" || body?.code === "NoSegment") throw new NoRouteError(body.message);
       if (!res.ok || !body || body.code !== "Ok" || !body.routes?.[0]) {
@@ -68,7 +81,7 @@ export function createOsrmProvider(baseUrl = FOSSGIS_OSRM_URL): RoutingProvider 
 
     async matrix(points, sources, destinations, mode, signal) {
       const url = `${baseUrl}/${servicePath(mode, "table")}/${coordList(points)}?sources=${sources.join(";")}&destinations=${destinations.join(";")}&annotations=duration`;
-      const res = await fetch(url, { signal, headers: HEADERS });
+      const res = await fetchOsrm(url, signal);
       const body = (await res.json().catch(() => null)) as { code?: string; durations?: (number | null)[][] } | null;
       if (!res.ok || body?.code !== "Ok" || !body.durations) {
         throw new Error(`OSRM table ${res.status}: ${body?.code ?? "bad response"}`);

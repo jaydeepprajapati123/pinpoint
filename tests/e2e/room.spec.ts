@@ -13,13 +13,21 @@ async function person(browser: Browser, at: { latitude: number; longitude: numbe
   return { context, page: await context.newPage() };
 }
 
+/** Signs in as a guest, from the home page or an invite link. */
+async function enterAsGuest(page: Page, name: string) {
+  await page.getByRole("button", { name: /^(Continue|Join) as guest$/ }).click();
+  await page.getByLabel("Your name").fill(name);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+}
+
 const members = (page: Page) => page.locator('section[aria-labelledby="members-heading"]');
 const pins = (page: Page) => page.locator('section[aria-labelledby="pins-heading"]');
 
 /** Adds a pin with "Add pin" + a click on the map, then the dialog. */
 async function addPin(page: Page, title: string, shared: boolean) {
   await page.getByRole("button", { name: "Add pin", exact: true }).click();
-  await page.locator(".maplibregl-canvas").click({ position: { x: 300, y: 300 } });
+  // Right of the side panel, and clear of the middle where markers and the last pin sit.
+  await page.locator(".maplibregl-canvas").click({ position: { x: 700, y: 250 } });
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Title").fill(title);
   if (shared) await dialog.getByRole("radio", { name: "Everyone in the room" }).click();
@@ -33,8 +41,7 @@ test("two people share a room: join, live location, shared and private pins, clo
 
   // Alice picks a name and creates a room.
   await alice.page.goto("/");
-  await alice.page.getByLabel("Your name").fill(ALICE);
-  await alice.page.getByRole("button", { name: "Continue" }).click();
+  await enterAsGuest(alice.page, ALICE);
   await alice.page.getByLabel("Room name").fill(`E2E room ${run}`);
   await alice.page.getByRole("button", { name: "Create room" }).click();
   await alice.page.waitForURL(/\/r\/[A-Z0-9]{8}$/);
@@ -43,8 +50,7 @@ test("two people share a room: join, live location, shared and private pins, clo
   // Bob opens the invite link, enters a name and is in.
   await bob.page.goto(roomUrl);
   await expect(bob.page.getByText("You're invited to a room")).toBeVisible();
-  await bob.page.getByLabel("Your name").fill(BOB);
-  await bob.page.getByRole("button", { name: "Join" }).click();
+  await enterAsGuest(bob.page, BOB);
   await expect(bob.page.getByRole("heading", { name: `E2E room ${run}` })).toBeVisible();
 
   // Alice sees Bob join without reloading.
@@ -75,6 +81,58 @@ test("two people share a room: join, live location, shared and private pins, clo
   await alice.page.waitForURL((url) => url.pathname === "/");
   await expect(bob.page.getByText("This room isn't available")).toBeVisible();
 
+  await alice.context.close();
+  await bob.context.close();
+});
+
+const MINUTE = 60_000;
+
+/** Puts the page's clock `ms` ahead of the computer's, now and after reloads. */
+async function setClockAhead(page: Page, ms: number) {
+  const apply = (shift: number) => {
+    const w = window as unknown as { RealDate?: DateConstructor };
+    const Real = (w.RealDate ??= Date);
+    window.Date = class extends Real {
+      constructor(...args: unknown[]) {
+        super(...((args.length ? args : [Real.now() + shift]) as [number]));
+      }
+      static now() {
+        return Real.now() + shift;
+      }
+    } as DateConstructor;
+  };
+  await page.addInitScript(apply, ms);
+  await page.evaluate(apply, ms);
+}
+
+test("a device with a wrong clock still sees who is live, and its SOS has the right time", async ({ browser }) => {
+  const alice = await person(browser, ALICE_AT);
+  const bob = await person(browser, BOB_AT);
+  await setClockAhead(bob.page, 10 * MINUTE);
+
+  await alice.page.goto("/");
+  await enterAsGuest(alice.page, ALICE);
+  await alice.page.getByLabel("Room name").fill(`E2E clock ${run}`);
+  await alice.page.getByRole("button", { name: "Create room" }).click();
+  await alice.page.waitForURL(/\/r\/[A-Z0-9]{8}$/);
+  await bob.page.goto(alice.page.url());
+  await enterAsGuest(bob.page, BOB);
+  await alice.page.getByRole("switch", { name: "Share my location" }).click();
+  await expect(members(bob.page).getByText("Live", { exact: true })).toBeVisible();
+
+  // The clock is set while the room is open: noticed within 10 s.
+  await setClockAhead(bob.page, 30 * MINUTE);
+  await bob.page.waitForTimeout(13_000);
+  await expect(members(bob.page).getByText("Live", { exact: true })).toBeVisible();
+
+  await bob.page.getByRole("button", { name: "Send an SOS to the room" }).click();
+  await bob.page.getByRole("button", { name: "Send SOS" }).click();
+  await expect(alice.page.getByRole("alert").filter({ hasText: BOB })).toContainText(/just now|\d+ s ago/);
+
+  await alice.page.getByRole("button", { name: "Room options" }).click();
+  await alice.page.getByRole("menuitem", { name: "Close room for everyone" }).click();
+  await alice.page.getByRole("button", { name: "Close room" }).click();
+  await alice.page.waitForURL((url) => url.pathname === "/");
   await alice.context.close();
   await bob.context.close();
 });

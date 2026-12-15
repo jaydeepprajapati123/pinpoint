@@ -2,7 +2,7 @@ import "server-only";
 import { createFallbackPlacesProvider } from "./fallback";
 import { createNominatimProvider, PUBLIC_NOMINATIM_URL } from "./nominatim";
 import { createOverpassProvider, PUBLIC_OVERPASS_URLS } from "./overpass";
-import type { PlacesProvider } from "./types";
+import type { PlacesProvider } from "@pinpoint/core/places/types";
 
 let provider: PlacesProvider | undefined;
 

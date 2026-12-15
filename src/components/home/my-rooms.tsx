@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { ArrowRight, Crown } from "lucide-react";
 import { useEffect, useState } from "react";
-import { formatAgo } from "@/lib/geo/freshness";
-import { formatRoomCode, roomPath } from "@/lib/room-code";
-import { fetchMyRooms, type MyRoom } from "@/lib/rooms";
+import { formatAgo } from "@pinpoint/core/geo/freshness";
+import { formatRoomCode, roomPath } from "@pinpoint/core/room-code";
+import { fetchMyRooms, type MyRoom } from "@pinpoint/core/rooms";
+import { toDeviceTime } from "@pinpoint/core/server-clock";
 
 export function MyRooms({ userId }: { userId: string }) {
   const [rooms, setRooms] = useState<MyRoom[] | null>(null);
@@ -44,7 +45,7 @@ export function MyRooms({ userId }: { userId: string }) {
               </span>
               <span className="mt-auto flex items-center gap-2 text-xs text-muted-foreground">
                 <span className="font-mono tracking-wider">{formatRoomCode(room.code)}</span>
-                {room.last_active_at && <span>· active {formatAgo(Date.parse(room.last_active_at), now)}</span>}
+                {room.last_active_at && <span>· active {formatAgo(toDeviceTime(Date.parse(room.last_active_at)), now)}</span>}
                 <span className="ml-auto flex size-8 items-center justify-center rounded-full bg-card text-foreground transition-transform duration-200 ease-spring group-hover:translate-x-0.5">
                   <ArrowRight className="size-4" aria-hidden />
                 </span>

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.pinpoint.mobile.dev",
+      "sha256_cert_fingerprints": [
+        "93:D4:74:F7:94:17:78:C6:4D:BC:67:E7:44:34:71:85:FF:C9:56:2A:CC:E0:20:C5:CD:01:55:59:C1:F9:CF:E3"
+      ]
+    }
+  }
+]

@@ -4,15 +4,15 @@ import { Crosshair, Navigation, Timer, TriangleAlert } from "lucide-react";
 import { useId, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
-import { friendlyError } from "@/lib/errors";
+import { friendlyError } from "@pinpoint/core/errors";
 import {
   geolocationErrorMessage,
   geolocationUnavailableReason,
   getCurrentPosition,
   isGeolocationError,
 } from "@/lib/geo/geolocation";
-import { setSharing } from "@/lib/locations";
-import { formatTimeLeft, SHARE_DURATIONS, type ShareTimer } from "@/lib/share-timer";
+import { setSharing } from "@pinpoint/core/locations";
+import { formatTimeLeft, SHARE_DURATIONS, type ShareTimer } from "@pinpoint/core/share-timer";
 import { cn } from "@/lib/utils";
 
 const subscribeNever = () => () => {};

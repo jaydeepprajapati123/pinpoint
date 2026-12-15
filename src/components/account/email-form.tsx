@@ -4,8 +4,8 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { friendlyError } from "@/lib/errors";
-import { emailSchema, firstError } from "@/lib/schemas";
+import { friendlyError } from "@pinpoint/core/errors";
+import { emailSchema, firstError } from "@pinpoint/core/schemas";
 
 /** Single email field. Used to save a guest account and to request a password reset. */
 export function EmailForm({

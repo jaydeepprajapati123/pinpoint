@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { BatteryInfo } from "@/lib/presence";
+import type { BatteryInfo } from "@pinpoint/core/presence";
 
 type BatteryManager = EventTarget & { level: number; charging: boolean };
 type NavigatorWithBattery = Navigator & { getBattery?: () => Promise<BatteryManager> };

@@ -1,8 +1,8 @@
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { safeNextPath } from "@/lib/auth-redirect";
-import type { Database } from "@/lib/supabase/database.types";
+import { safeNextPath } from "@pinpoint/core/auth-redirect";
+import type { Database } from "@pinpoint/core/database.types";
 import { getSupabaseEnv } from "@/lib/supabase/env";
 
 /**

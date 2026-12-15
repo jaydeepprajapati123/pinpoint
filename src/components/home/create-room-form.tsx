@@ -7,10 +7,10 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { friendlyError } from "@/lib/errors";
-import { roomPath } from "@/lib/room-code";
-import { createRoom } from "@/lib/rooms";
-import { firstError, roomNameSchema } from "@/lib/schemas";
+import { friendlyError } from "@pinpoint/core/errors";
+import { roomPath } from "@pinpoint/core/room-code";
+import { createRoom } from "@pinpoint/core/rooms";
+import { firstError, roomNameSchema } from "@pinpoint/core/schemas";
 
 export function CreateRoomForm() {
   const router = useRouter();

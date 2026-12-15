@@ -12,7 +12,7 @@ import {
   Utensils,
   type LucideIcon,
 } from "lucide-react";
-import type { PinIcon as PinIconKey } from "@/lib/pins";
+import type { PinIcon as PinIconKey } from "@pinpoint/core/pins";
 
 const ICONS: Record<PinIconKey, LucideIcon> = {
   pin: MapPin,

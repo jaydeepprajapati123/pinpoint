@@ -4,8 +4,8 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { displayNameSchema, firstError } from "@/lib/schemas";
-import { friendlyError } from "@/lib/errors";
+import { displayNameSchema, firstError } from "@pinpoint/core/schemas";
+import { friendlyError } from "@pinpoint/core/errors";
 import { useAuth } from "./auth-provider";
 
 export function NameForm({

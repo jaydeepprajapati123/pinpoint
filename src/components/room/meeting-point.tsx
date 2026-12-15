@@ -1,59 +1,41 @@
 "use client";
 
-import { Coffee, Loader2, MapPinPlus, Users, Utensils } from "lucide-react";
-import { useRef, useState } from "react";
+import { Coffee, Loader2, MapPinPlus, Users, Utensils, Vote } from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { formatDistance } from "@/lib/directions";
-import { friendlyError } from "@/lib/errors";
-import { fetchMeetingPlaces } from "@/lib/meet/client";
-import type { MeetCategory, MeetPlace } from "@/lib/meet/meet";
+import { formatDistance } from "@pinpoint/core/directions";
+import type { MeetCategory, MeetPlace } from "@pinpoint/core/meet/meet";
+import { MEETUP_PLACES } from "@pinpoint/core/meet/meetup";
+import { useMeetingPlaces, type MeetPerson } from "@pinpoint/core/meet/use-meeting-places";
+import { POLL_MIN_OPTIONS } from "@pinpoint/core/polls";
 import { cn } from "@/lib/utils";
-
-export type MeetPerson = { userId: string; name: string; lat: number; lng: number };
 
 const CATEGORY_UI: Record<MeetCategory, { label: string; Icon: typeof Coffee }> = {
   coffee: { label: "Café", Icon: Coffee },
   food: { label: "Restaurant", Icon: Utensils },
 };
 
-type State =
-  | { status: "idle" }
-  | { status: "loading"; category: MeetCategory }
-  | { status: "ready"; category: MeetCategory; places: MeetPlace[]; people: MeetPerson[] }
-  | { status: "error"; category: MeetCategory; message: string };
-
-/** Suggests a café or restaurant that keeps everyone's trip (as the crow flies) about equally short. */
+/**
+ * Suggests cafés or restaurants that keep everyone's trip (as the crow flies) about equally short, and
+ * lets you put them to a vote in the room.
+ */
 export function MeetingPoint({
   people,
   onPin,
+  onAsk,
+  voteRunning,
 }: {
   /** Members on the map right now, you included. */
   people: MeetPerson[];
   onPin: (place: MeetPlace, category: MeetCategory) => Promise<void>;
+  /** Ask everyone to vote on these places. Undefined when voting isn't available. */
+  onAsk?: (places: MeetPlace[], category: MeetCategory) => Promise<void>;
+  /** One vote at a time. */
+  voteRunning: boolean;
 }) {
-  const [state, setState] = useState<State>({ status: "idle" });
+  const { state, search } = useMeetingPlaces(people);
   const [pinning, setPinning] = useState<string | null>(null);
-  const abort = useRef<AbortController | null>(null);
-
-  const search = async (category: MeetCategory) => {
-    abort.current?.abort();
-    const controller = new AbortController();
-    abort.current = controller;
-    const snapshot = people;
-    setState({ status: "loading", category });
-    try {
-      const result = await fetchMeetingPlaces(
-        { points: snapshot.map(({ lat, lng }) => ({ lat, lng })), category },
-        controller.signal,
-      );
-      if (!controller.signal.aborted) {
-        setState({ status: "ready", category, places: result.places, people: snapshot });
-      }
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setState({ status: "error", category, message: friendlyError(err) });
-    }
-  };
+  const [asking, setAsking] = useState(false);
 
   const pin = async (place: MeetPlace, category: MeetCategory) => {
     setPinning(place.id);
@@ -61,6 +43,16 @@ export function MeetingPoint({
       await onPin(place, category);
     } finally {
       setPinning(null);
+    }
+  };
+
+  const ask = async (places: MeetPlace[], category: MeetCategory) => {
+    if (!onAsk) return;
+    setAsking(true);
+    try {
+      await onAsk(places, category);
+    } finally {
+      setAsking(false);
     }
   };
 
@@ -73,7 +65,9 @@ export function MeetingPoint({
       </h2>
       <div className="flex flex-col gap-2 rounded-3xl bg-muted/60 p-3">
         <p className="text-xs text-muted-foreground">
-          Places that keep the longest trip short for the {people.length} people on the map.
+          {people.length < 2
+            ? "Once two or more people share their location, find a place between you and let everyone vote."
+            : `Places that keep the longest trip short for the ${people.length} people on the map.`}
         </p>
         <div className="flex gap-1.5">
           {(Object.keys(CATEGORY_UI) as MeetCategory[]).map((c) => {
@@ -85,7 +79,7 @@ export function MeetingPoint({
                 variant={active === c ? "default" : "outline"}
                 className="rounded-full"
                 onClick={() => void search(c)}
-                disabled={state.status === "loading"}
+                disabled={state.status === "loading" || people.length < 2}
               >
                 {state.status === "loading" && state.category === c ? <Loader2 className="animate-spin" /> : <Icon />}
                 {label}
@@ -101,7 +95,6 @@ export function MeetingPoint({
         {state.status === "ready" && state.places.length > 0 && (
           <ul className="flex flex-col divide-y">
             {state.places.map((place, i) => {
-              const farthest = farthestPerson(place, state.people);
               return (
                 <li key={place.id} className="flex items-center gap-2 py-2 first:pt-0 last:pb-0">
                   <span
@@ -116,7 +109,7 @@ export function MeetingPoint({
                     <span className="block truncate text-sm font-medium">{place.name}</span>
                     <span className="block truncate text-xs text-muted-foreground">
                       Longest trip {formatDistance(place.maxM)}
-                      {farthest && ` (${farthest})`}
+                      {place.farthest && ` (${place.farthest})`}
                       {place.detail && ` · ${place.detail}`}
                     </span>
                   </span>
@@ -135,15 +128,22 @@ export function MeetingPoint({
             })}
           </ul>
         )}
+        {state.status === "ready" && onAsk && state.places.length >= POLL_MIN_OPTIONS && (
+          <Button
+            className="h-10 rounded-full"
+            onClick={() => void ask(state.places, state.category)}
+            disabled={asking || voteRunning || pinning !== null}
+          >
+            {asking ? <Loader2 className="animate-spin" /> : <Vote />}
+            {voteRunning
+              ? "A meetup vote is already running"
+              : `Ask everyone to vote on ${state.places.length > MEETUP_PLACES ? `the top ${MEETUP_PLACES}` : "these"}`}
+          </Button>
+        )}
         {state.status === "ready" && state.places.length > 0 && (
           <p className="text-[11px] text-muted-foreground">Straight-line distances · places from OpenStreetMap</p>
         )}
       </div>
     </section>
   );
-}
-
-function farthestPerson(place: MeetPlace, people: MeetPerson[]): string | null {
-  const i = place.distancesM.indexOf(place.maxM);
-  return people[i]?.name ?? null;
 }

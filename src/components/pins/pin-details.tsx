@@ -1,10 +1,11 @@
 import { Globe, Lock, Navigation, Pencil, Route, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { formatDuration } from "@/lib/directions";
-import { REACTIONS, type ReactionEmoji, type ReactionSummary } from "@/lib/reactions";
+import { etaText } from "@pinpoint/core/eta";
+import { REACTIONS, type ReactionEmoji, type ReactionSummary } from "@pinpoint/core/reactions";
 import { cn } from "@/lib/utils";
-import { formatAgo } from "@/lib/geo/freshness";
-import type { Pin } from "@/lib/pins";
+import { formatAgo } from "@pinpoint/core/geo/freshness";
+import type { Pin } from "@pinpoint/core/pins";
+import { toDeviceTime } from "@pinpoint/core/server-clock";
 import { PinIcon } from "./pin-icon";
 
 /** Someone navigating to this pin who is sharing their ETA. */
@@ -57,7 +58,7 @@ export function PinDetails({
         ) : (
           <Lock className="size-3" aria-label="Only you" />
         )}
-        {isMine ? "You" : authorName} · {formatAgo(Date.parse(pin.created_at), now)}
+        {isMine ? "You" : authorName} · {formatAgo(toDeviceTime(Date.parse(pin.created_at)), now)}
         {pin.visibility === "private" && " · only you"}
       </p>
       {onTheWay.length > 0 && (
@@ -112,10 +113,4 @@ export function PinDetails({
       </div>
     </div>
   );
-}
-
-/** "12 min away", or "arriving" in the last half-minute. */
-export function etaText(arriveAt: number, now: number): string {
-  const s = (arriveAt - now) / 1000;
-  return s <= 30 ? "arriving" : `${formatDuration(s)} away`;
 }

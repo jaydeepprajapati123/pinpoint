@@ -8,46 +8,49 @@ import { toast } from "sonner";
 import { GuestOwnerBanner } from "@/components/account/guest-nudges";
 import { useAuth } from "@/components/auth/auth-provider";
 import { DirectionsPanel, DirectionsPeek } from "@/components/directions/directions-panel";
-import { NAV_FOOTER_HEIGHT, NavigationOverlay, type ConvoyStatus } from "@/components/navigation/navigation-overlay";
-import { useNavigation } from "@/hooks/use-navigation";
+import { NAV_FOOTER_HEIGHT, NavigationOverlay } from "@/components/navigation/navigation-overlay";
 import { useArrivalAlerts } from "@/hooks/use-arrival-alerts";
 import { useBattery } from "@/hooks/use-battery";
 import { StopFinder } from "@/components/directions/stop-finder";
 import { WeatherAlongRoute } from "@/components/directions/weather-along-route";
 import { RoomMap, type MapFocus, type MapPerson, type MapPin } from "@/components/map/room-map-loader";
-import type { MapInsets } from "@/components/map/room-map";
-import { roomPath } from "@/lib/room-code";
+import type { MapInsets, MapTrips } from "@/components/map/room-map";
+import { roomPath } from "@pinpoint/core/room-code";
 import { PinDialog, type PinDialogTarget } from "@/components/pins/pin-dialog";
 import { PinList } from "@/components/pins/pin-list";
 import { Button } from "@/components/ui/button";
-import { useDirections } from "@/hooks/use-directions";
-import { useStopFinder } from "@/hooks/use-stop-finder";
+import { pickUpStop } from "@pinpoint/core/use-directions";
+import { useMeetup } from "@pinpoint/core/use-meetup";
+import { useMeetupTrips } from "@pinpoint/core/use-meetup-trips";
+import { useTrip } from "@pinpoint/core/use-trip";
 import { useLocationSharing } from "@/hooks/use-location-sharing";
 import { useNow } from "@/hooks/use-now";
 import { useRoomChannel } from "@/hooks/use-room-channel";
-import { deleteMessage, sendMessage } from "@/lib/chat";
-import { stragglers } from "@/lib/convoy";
-import { addReaction, removeReaction, summarizeReactions } from "@/lib/reactions";
-import { freshEtas, shouldResendEta, type EtaShare } from "@/lib/eta";
-import { loadApproximate, saveApproximate } from "@/lib/geo/approximate";
-import { loadShareTimer, saveShareTimer, shareTimerExpired, type ShareTimer } from "@/lib/share-timer";
-import { friendlyError } from "@/lib/errors";
-import { freshness } from "@/lib/geo/freshness";
+import { deleteMessage, sendMessage } from "@pinpoint/core/chat";
+import { createMeetingPin } from "@pinpoint/core/meet/pin";
+import { isMeetup, startMeetup } from "@pinpoint/core/meet/meetup";
+import { addReaction, removeReaction, summarizeReactions } from "@pinpoint/core/reactions";
+import { notify } from "@/lib/notify";
+import { browserDevice } from "@/lib/trip-device";
+import { loadApproximate, loadShareTimer, saveApproximate, saveShareTimer } from "@/lib/share-settings";
+import { shareTimerExpired, type ShareTimer } from "@pinpoint/core/share-timer";
+import { friendlyError } from "@pinpoint/core/errors";
+import { freshness } from "@pinpoint/core/geo/freshness";
 import { geolocationErrorMessage, getCurrentPosition, isGeolocationError } from "@/lib/geo/geolocation";
-import type { ConvoyLead, SosAlert } from "@/lib/presence";
-import { setSharing, type MemberLocation } from "@/lib/locations";
-import { createPin, deletePin, PIN_TITLE_MAX, updatePin, type Pin } from "@/lib/pins";
-import { MAX_VIA } from "@/lib/routing/types";
-import { STOP_CATEGORY_META, type StopCategory } from "@/lib/stops/categories";
-import type { StopSuggestion } from "@/lib/stops/types";
-import type { MemberWithProfile } from "@/lib/rooms";
-import type { Room } from "@/lib/supabase/database.types";
+import type { SosAlert } from "@pinpoint/core/presence";
+import { setSharing, type MemberLocation } from "@pinpoint/core/locations";
+import { createPin, deletePin, updatePin, type Pin } from "@pinpoint/core/pins";
+import type { TravelMode } from "@pinpoint/core/routing/types";
+import type { StopSuggestion } from "@pinpoint/core/stops/types";
+import type { MemberWithProfile } from "@pinpoint/core/rooms";
+import type { Room } from "@pinpoint/core/database.types";
 import { cn } from "@/lib/utils";
 import { BottomSheet, useIsDesktop, type SheetSnap } from "./bottom-sheet";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ChatPanel } from "./chat-panel";
-import { ConvoyInvites, ConvoyLeadToggle, type ConvoyInvite } from "./convoy";
+import { ConvoyInvites, ConvoyLeadToggle } from "./convoy";
 import { MeetingPoint } from "./meeting-point";
+import { MeetupDialog, MeetupPlan, MeetupVoteBanner } from "./meetup";
 import { PollsSection } from "./polls-section";
 import { MemberList } from "./member-list";
 import { RoomHeader } from "./room-header";
@@ -186,17 +189,25 @@ export function LiveRoom({
     [members],
   );
 
-  // Other members' ETAs, for pins you can see. Recomputed each second so old estimates drop out.
-  const etas = useMemo(() => {
-    const out: Record<string, EtaShare> = {};
-    for (const [userId, eta] of Object.entries(freshEtas(live.etas, now))) {
-      if (userId === currentUserId) continue;
-      if (!members.some((m) => m.user_id === userId)) continue;
-      if (!live.pins.some((p) => p.id === eta.pinId)) continue;
-      out[userId] = eta;
-    }
-    return out;
-  }, [live.etas, live.pins, members, currentUserId, now]);
+  // Route from your live position when you're sharing; otherwise the browser is asked for it once.
+  const myPosition = sharing ? (locations[currentUserId] ?? null) : null;
+  const memberIds = useMemo(() => members.map((m) => m.user_id), [members]);
+  const trip = useTrip({
+    roomId: room.id,
+    userId: currentUserId,
+    memberIds,
+    live,
+    now,
+    sharing,
+    approximate,
+    myPosition,
+    nameOf: authorName,
+    device: browserDevice,
+    notify,
+  });
+  const { directions, ready, finder, canAddStop, etas, convoy } = trip;
+  const navActive = trip.navigation.active;
+  const navRoute = trip.navigation.route;
 
   const headingTo = useMemo(
     () =>
@@ -257,177 +268,13 @@ export function LiveRoom({
     titleOf: (pinId) => live.pins.find((p) => p.id === pinId)?.title ?? "a pin",
   });
 
-  // Route from your live position when you're sharing; otherwise the hook asks for it once.
-  const myPosition = sharing ? (locations[currentUserId] ?? null) : null;
-  const directions = useDirections(myPosition);
-  const directionsPinId = directions.state.status === "idle" ? null : directions.state.target.pinId;
-  const stopPinIds = directions.state.status === "idle" ? [] : directions.state.stops.map((s) => s.pinId);
-  const { close: closeDirections, removeStop } = directions;
-
-  // The pin you're heading to (or a stop) was deleted, or made private by someone else.
-  const missingStop = stopPinIds.find((id) => !live.pins.some((p) => p.id === id));
-  useEffect(() => {
-    if (directionsPinId && !live.pins.some((p) => p.id === directionsPinId)) {
-      closeDirections();
-      toast("The pin you were getting directions to was removed.");
-    } else if (missingStop) {
-      removeStop(missingStop);
-      toast("A stop on your route was removed, so the route was updated.");
-    }
-  }, [directionsPinId, missingStop, live.pins, closeDirections, removeStop]);
-
-  // Stop suggestions belong to the current route (its nonce); a new route clears them.
-  const ready = directions.state.status === "ready" ? directions.state : null;
-  const finderRoute = useMemo(
-    () =>
-      ready
-        ? {
-            from: ready.from,
-            to: ready.target,
-            via: ready.stops.map(({ lat, lng }) => ({ lat, lng })),
-            mode: directions.mode,
-          }
-        : null,
-    [ready, directions.mode],
-  );
-  const finder = useStopFinder(finderRoute, ready?.nonce ?? null);
-  const [addingStopId, setAddingStopId] = useState<string | null>(null);
-  const canAddStop = ready !== null && ready.stops.length < MAX_VIA;
-
-  /** Saves a suggestion as a pin (shared if the destination is shared) and routes through it. */
-  const addStop = async (suggestion: StopSuggestion, category: StopCategory) => {
-    if (!ready || addingStopId) return;
-    const destination = live.pins.find((p) => p.id === ready.target.pinId);
-    setAddingStopId(suggestion.id);
-    try {
-      const pin = await createPin(
-        room.id,
-        { lat: suggestion.lat, lng: suggestion.lng },
-        {
-          title: suggestion.name.slice(0, PIN_TITLE_MAX),
-          message: `Stop on the way to ${ready.target.title}`.slice(0, 500),
-          icon: STOP_CATEGORY_META[category].pinIcon,
-          color: "#a855f7",
-          visibility: destination?.visibility ?? "private",
-        },
-      );
-      live.applyPin(pin);
-      directions.addStop({ pinId: pin.id, title: pin.title, lat: pin.lat, lng: pin.lng });
-      toast.success(
-        pin.visibility === "room"
-          ? `Added ${pin.title}. It's pinned for everyone, like the destination.`
-          : `Added ${pin.title} to your route and pinned it (only you can see it).`,
-      );
-    } catch (err) {
-      toast.error(friendlyError(err));
-    } finally {
-      setAddingStopId(null);
-    }
-  };
-
   const pickLocation = (at: { lat: number; lng: number }) => {
     setPlacing(false);
     setPinDialog({ mode: "create", at });
   };
 
-  // Turn-by-turn navigation. While re-routing the directions state is briefly "loading"; keep
-  // navigating on the previous route until the new one arrives.
-  const [navigating, setNavigating] = useState(false);
   const [following, setFollowing] = useState(true);
   const [overviewNonce, setOverviewNonce] = useState(0);
-  const [lastReady, setLastReady] = useState(ready);
-  if (ready && ready !== lastReady) setLastReady(ready);
-  const navActive = navigating && directions.state.status !== "idle" && lastReady !== null;
-  const navRoute = navActive ? (ready ?? lastReady) : null;
-  const nav = useNavigation({
-    active: navActive,
-    route: navRoute?.route ?? null,
-    nonce: navRoute?.nonce ?? null,
-    mode: directions.mode,
-    destinationTitle: navRoute?.target.title ?? "",
-    stops: navRoute?.stops ?? [],
-    onReroute: directions.reroute,
-  });
-
-  // Share your ETA while navigating to a shared pin, if you're also sharing your location.
-  const etaPinId =
-    navActive && navRoute && sharing && !approximate && live.pins.some((p) => p.id === navRoute.target.pinId && p.visibility === "room")
-      ? navRoute.target.pinId
-      : null;
-  const navProgress = nav.view.status === "active" ? nav.view.progress : null;
-  const { shareEta } = live;
-  const sentEta = useRef<EtaShare | null>(null);
-  useEffect(() => {
-    const at = Date.now();
-    const next: EtaShare | null =
-      etaPinId && navProgress
-        ? {
-            pinId: etaPinId,
-            arriveAt: at + navProgress.remainingS * 1000,
-            remainingM: Math.round(navProgress.remainingM),
-            mode: directions.mode,
-            sentAt: at,
-          }
-        : null;
-    if (!shouldResendEta(sentEta.current, next)) return;
-    sentEta.current = next;
-    shareEta(next);
-  }, [etaPinId, navProgress, directions.mode, shareEta]);
-
-  // Convoy: lead the room to the pin you're navigating to. Published only while your ETA is shared.
-  const [leadConvoy, setLeadConvoy] = useState(false);
-  if (leadConvoy && directions.state.status === "idle") setLeadConvoy(false);
-  const convoyStartedAt = useRef(0);
-  const convoyKey = leadConvoy && etaPinId ? `${etaPinId}|${directions.mode}` : null;
-  useEffect(() => {
-    if (!convoyKey) {
-      convoyStartedAt.current = 0;
-      updatePresence({ convoy: undefined });
-      return;
-    }
-    if (!convoyStartedAt.current) convoyStartedAt.current = Date.now();
-    const [pinId, mode] = convoyKey.split("|") as [string, ConvoyLead["mode"]];
-    updatePresence({ convoy: { pinId, mode, startedAt: convoyStartedAt.current } });
-  }, [convoyKey, updatePresence]);
-
-  // As leader: warn when someone heading to the same pin falls 5+ min behind (at most every 5 min each).
-  const behindAlerted = useRef(new Map<string, number>());
-  useEffect(() => {
-    if (!convoyKey || !sentEta.current) return;
-    const at = Date.now();
-    for (const { userId, lagS } of stragglers(currentUserId, { ...etas, [currentUserId]: sentEta.current })) {
-      if (at - (behindAlerted.current.get(userId) ?? 0) < 5 * 60_000) continue;
-      behindAlerted.current.set(userId, at);
-      toast.warning(`${authorName(userId)} is falling behind (about ${Math.round(lagS / 60)} min)`);
-    }
-  }, [convoyKey, etas, currentUserId, authorName]);
-
-  // Invitations to other members' convoys, unless you're already heading there or dismissed them.
-  const [dismissedConvoys, setDismissedConvoys] = useState<ReadonlySet<string>>(new Set());
-  const convoyInvites = useMemo<ConvoyInvite[]>(
-    () =>
-      members.flatMap((m) => {
-        if (m.user_id === currentUserId) return [];
-        const convoy = live.presence[m.user_id]?.convoy;
-        const pin = convoy && live.pins.find((p) => p.id === convoy.pinId);
-        if (!convoy || !pin || directionsPinId === pin.id) return [];
-        if (dismissedConvoys.has(`${m.user_id}:${convoy.startedAt}`)) return [];
-        return [{ userId: m.user_id, leaderName: m.profile?.display_name ?? "Someone", pinTitle: pin.title }];
-      }),
-    [members, live.presence, live.pins, currentUserId, directionsPinId, dismissedConvoys],
-  );
-  const joinConvoy = (leaderId: string) => {
-    const convoy = live.presence[leaderId]?.convoy;
-    const pin = convoy && live.pins.find((p) => p.id === convoy.pinId);
-    if (!convoy || !pin) return;
-    directions.start({ pinId: pin.id, title: pin.title, lat: pin.lat, lng: pin.lng }, convoy.mode);
-    setSnap("peek");
-    toast(
-      sharing
-        ? `Joined ${authorName(leaderId)}'s convoy. Press Start to navigate; they'll see your ETA.`
-        : `Joined ${authorName(leaderId)}'s convoy. Share your location so they can see your ETA.`,
-    );
-  };
 
   // Timed sharing: turn sharing off when the chosen time runs out, or on arrival.
   const [shareTimer, setShareTimer] = useState<ShareTimer>(() =>
@@ -462,7 +309,7 @@ export function LiveRoom({
   // A timer only applies while sharing; the switch resets it whenever sharing is turned on or off.
   const activeTimer = sharing ? shareTimer : null;
   const timerExpired = shareTimerExpired(activeTimer, now);
-  const arrivedWithTimer = activeTimer?.kind === "arrive" && nav.view.status === "arrived";
+  const arrivedWithTimer = activeTimer?.kind === "arrive" && trip.navigation.arrived;
   useEffect(() => {
     if (timerExpired) stopTimedSharing("Your timed sharing ended, so location sharing is off.");
     else if (arrivedWithTimer) stopTimedSharing("You've arrived, so location sharing is off.");
@@ -600,9 +447,34 @@ export function LiveRoom({
     for (const p of live.polls) {
       if (knownPolls.current.has(p.id)) continue;
       knownPolls.current.add(p.id);
-      if (p.owner_id !== currentUserId) toast(`${authorName(p.owner_id)} started a poll: ${p.question}`);
+      if (p.owner_id === currentUserId) continue;
+      if (!isMeetup(p)) toast(`${authorName(p.owner_id)} started a poll: ${p.question}`);
+      // A meetup vote pops up by itself, except while you're navigating: then it waits until you're done.
+      else if (navActive) toast(`${authorName(p.owner_id)} asked where to meet up. You can vote after navigating.`);
     }
-  }, [live.polls, live.pollsLoaded, currentUserId, authorName]);
+  }, [live.polls, live.pollsLoaded, currentUserId, authorName, navActive]);
+
+  // Meetup: vote on suggested places, then see everyone's way to the chosen one.
+  const meetup = useMeetup({
+    roomId: room.id,
+    roomOwnerId: room.owner_id,
+    polls: live.polls,
+    pins: live.pins,
+    memberIds,
+    online: live.online,
+    currentUserId,
+    now,
+    onChanged: live.reloadPolls,
+    notify,
+  });
+  const meetupPeople = useMemo(
+    () => people.map((p) => ({ userId: p.userId, lat: p.location.lat, lng: p.location.lng })),
+    [people],
+  );
+  const [meetupMode, setMeetupMode] = useState<TravelMode>("car");
+  const [showPaths, setShowPaths] = useState(true);
+  const pathsVisible = showPaths && directions.state.status === "idle";
+  const meetupTrips = useMeetupTrips(pathsVisible ? meetup.place : null, meetupPeople, meetupMode);
 
   const chatAuthor = useCallback(
     (userId: string) => {
@@ -612,49 +484,40 @@ export function LiveRoom({
     [members],
   );
 
-  const startNavigation = () => {
-    setPlacing(false);
-    setFollowing(true);
-    setNavigating(true);
-  };
-  const exitNavigation = () => {
-    setNavigating(false);
-    setFollowing(true);
-  };
-
-  const startDirections = (pin: Pin) => {
-    directions.start({ pinId: pin.id, title: pin.title, lat: pin.lat, lng: pin.lng });
-    // Show the route: keep just the summary and Start button over the map.
+  const { trips: roomTrips, key: tripsKey } = meetupTrips;
+  const mapTrips = useMemo<MapTrips | null>(
+    () =>
+      roomTrips && tripsKey
+        ? {
+            lines: roomTrips.map((t) => ({
+              coordinates: t.coordinates,
+              colors: t.userIds.map((id) => chatAuthor(id).color),
+            })),
+            frameKey: tripsKey,
+          }
+        : null,
+    [roomTrips, tripsKey, chatAuthor],
+  );
+  const meetupDirections = (place: Pin, pickUps: string[]) => {
+    const stops = pickUps.flatMap((userId) => {
+      const at = meetupPeople.find((p) => p.userId === userId);
+      return at ? [pickUpStop(userId, authorName(userId), at)] : [];
+    });
+    trip.directionsTo(place, meetupMode, stops);
     setSnap("peek");
   };
 
-  // Road Mode: where you are relative to the convoy you lead or follow.
-  const convoyStatus = useMemo<ConvoyStatus | null>(() => {
-    if (!navRoute || !navProgress) return null;
-    const pinId = navRoute.target.pinId;
-    const mine = navProgress.remainingM;
-    const who = (userId: string) => {
-      const m = members.find((x) => x.user_id === userId);
-      return { name: m?.profile?.display_name ?? "Someone", color: m?.profile?.avatar_color ?? FALLBACK_COLOR };
-    };
-    if (convoyKey) {
-      const last = Object.entries(etas)
-        .filter(([, e]) => e.pinId === pinId)
-        .map(([userId, e]) => ({ userId, behindM: e.remainingM - mine }))
-        .sort((a, b) => b.behindM - a.behindM)[0];
-      return { role: "leading", other: last ? who(last.userId) : null, gapM: last ? -last.behindM : null };
-    }
-    const leader = members.find(
-      (m) => m.user_id !== currentUserId && live.presence[m.user_id]?.convoy?.pinId === pinId,
-    );
-    if (!leader) return null;
-    const eta = etas[leader.user_id];
-    return {
-      role: "following",
-      other: who(leader.user_id),
-      gapM: eta && eta.pinId === pinId ? mine - eta.remainingM : null,
-    };
-  }, [navRoute, navProgress, convoyKey, etas, members, currentUserId, live.presence]);
+  const startNavigation = () => {
+    setPlacing(false);
+    setFollowing(true);
+    trip.navigation.start();
+  };
+
+  const startDirections = (pin: Pin) => {
+    trip.directionsTo(pin);
+    // Show the route: keep just the summary and Start button over the map.
+    setSnap("peek");
+  };
 
   const mapPeople = useMemo(
     () =>
@@ -739,19 +602,9 @@ export function LiveRoom({
             >
               {ready && (
                 <ConvoyLeadToggle
-                  available={live.pins.some((p) => p.id === ready.target.pinId && p.visibility === "room") && sharing && !approximate}
-                  reason={
-                    !live.pins.some((p) => p.id === ready.target.pinId && p.visibility === "room")
-                      ? "Only for pins shared with the room."
-                      : !sharing
-                        ? "Turn on location sharing to lead a convoy."
-                        : "Switch to exact location sharing to lead a convoy."
-                  }
-                  leading={leadConvoy}
-                  onToggle={(on) => {
-                    setLeadConvoy(on);
-                    if (on) toast("The room will be invited when you start navigating.");
-                  }}
+                  blocked={convoy.leadBlocked}
+                  leading={convoy.leading}
+                  onToggle={convoy.changeLeading}
                 />
               )}
               {ready && (
@@ -767,13 +620,13 @@ export function LiveRoom({
                   at={finder.at}
                   durationS={ready.route.durationS}
                   canAdd={canAddStop}
-                  addingId={addingStopId}
+                  addingId={trip.addingStopId}
                   onPickCategory={finder.pickCategory}
                   onSetAt={finder.setAt}
                   onRetry={finder.retry}
                   onClear={finder.clear}
                   onFocus={(s) => setFocus({ kind: "suggestion", id: s.id, nonce: Date.now() })}
-                  onAdd={(s, category) => void addStop(s, category)}
+                  onAdd={(s, category) => void trip.addStop(s, category)}
                 />
               )}
             </DirectionsPanel>
@@ -781,6 +634,29 @@ export function LiveRoom({
           {isOwner && isGuest && <GuestOwnerBanner roomPath={roomPath(room.code)} />}
           {people.length === 0 && live.pins.length === 0 && !live.loadError && (
             <EmptyHint />
+          )}
+          {meetup.place && directions.state.status === "idle" && (
+            <MeetupPlan
+              place={meetup.place}
+              trips={roomTrips}
+              missing={meetupTrips.missing}
+              sharingChecked={meetupTrips.sharingChecked}
+              notOnMap={memberIds.filter((id) => !people.some((p) => p.userId === id))}
+              loading={meetupTrips.loading}
+              error={meetupTrips.error}
+              mode={meetupMode}
+              now={now}
+              currentUserId={currentUserId}
+              canManage={meetup.canManage}
+              busy={meetup.busy !== null}
+              showPaths={showPaths}
+              who={chatAuthor}
+              onModeChange={setMeetupMode}
+              onRefresh={meetupTrips.refresh}
+              onTogglePaths={() => setShowPaths((on) => !on)}
+              onDirections={(pickUps) => meetup.place && meetupDirections(meetup.place, pickUps)}
+              onEnd={meetup.end}
+            />
           )}
           <MemberList
             roomId={room.id}
@@ -801,22 +677,25 @@ export function LiveRoom({
               if (!isDesktop) setSnap("half");
             }}
           />
-          {directions.state.status === "idle" && people.length >= 2 && (
+          {directions.state.status === "idle" && members.length >= 2 && (
             <MeetingPoint
+              voteRunning={meetup.voting !== null}
+              onAsk={
+                live.pollsAvailable
+                  ? async (places, category) => {
+                      try {
+                        (await startMeetup(room.id, places, category)).forEach(live.applyPin);
+                      } catch (err) {
+                        toast.error(friendlyError(err));
+                      }
+                      live.reloadPolls();
+                    }
+                  : undefined
+              }
               people={people.map((p) => ({ userId: p.userId, name: p.isMe ? "you" : p.name, lat: p.location.lat, lng: p.location.lng }))}
               onPin={async (place, category) => {
                 try {
-                  const pin = await createPin(
-                    room.id,
-                    { lat: place.lat, lng: place.lng },
-                    {
-                      title: place.name.slice(0, PIN_TITLE_MAX),
-                      message: "Meeting point: about the same distance for everyone.",
-                      icon: category === "coffee" ? "coffee" : "food",
-                      color: "#14b8a6",
-                      visibility: "room",
-                    },
-                  );
+                  const pin = await createMeetingPin(room.id, place, category);
                   live.applyPin(pin);
                   setFocus({ kind: "pin", id: pin.id, nonce: Date.now() });
                   if (!isDesktop) setSnap("half");
@@ -830,7 +709,7 @@ export function LiveRoom({
           {live.pollsAvailable && (
             <PollsSection
               roomId={room.id}
-              polls={live.polls}
+              polls={live.polls.filter((p) => !isMeetup(p))}
               pins={live.pins}
               currentUserId={currentUserId}
               isOwner={isOwner}
@@ -876,6 +755,7 @@ export function LiveRoom({
             });
           }}
           route={ready ? { coordinates: ready.route.coordinates, nonce: ready.nonce } : null}
+          trips={mapTrips}
           suggestions={
             finder.state.status === "ready"
               ? {
@@ -889,7 +769,7 @@ export function LiveRoom({
             canAddStop && finder.state.status === "ready"
               ? (
                   (category) => (s: StopSuggestion) =>
-                    void addStop(s, category)
+                    void trip.addStop(s, category)
                 )(finder.state.category)
               : null
           }
@@ -897,10 +777,10 @@ export function LiveRoom({
           navigation={
             navActive && navRoute
               ? {
-                  puck: nav.view.puck,
+                  puck: trip.navigation.view.puck,
                   following,
-                  remaining: nav.view.remaining,
-                  travelled: nav.view.travelled,
+                  remaining: trip.navigation.view.remaining,
+                  travelled: trip.navigation.view.travelled,
                   zoom: directions.mode === "car" ? 17 : 18,
                   bottomInset: NAV_FOOTER_HEIGHT,
                   overviewNonce,
@@ -973,13 +853,20 @@ export function LiveRoom({
               </Button>
             </div>
           )}
+          {meetup.voting && !meetup.popupOpen && (
+            <MeetupVoteBanner
+              poll={meetup.voting}
+              memberCount={members.length}
+              onOpen={() => meetup.setPopupOpen(true)}
+            />
+          )}
           <ConvoyInvites
-            invites={convoyInvites}
-            onJoin={joinConvoy}
-            onDismiss={(userId) => {
-              const startedAt = live.presence[userId]?.convoy?.startedAt;
-              setDismissedConvoys((prev) => new Set(prev).add(`${userId}:${startedAt}`));
+            invites={convoy.invites}
+            onJoin={(leaderId) => {
+              convoy.join(leaderId);
+              setSnap("peek");
             }}
+            onDismiss={convoy.dismiss}
           />
           {live.loadError && <Overlay tone="warning">{live.loadError}</Overlay>}
           {live.status === "offline" && (
@@ -993,14 +880,15 @@ export function LiveRoom({
 
       {navActive && navRoute ? (
         <NavigationOverlay
-          view={nav.view}
+          view={trip.navigation.view}
           route={navRoute.route}
           destinationTitle={navRoute.target.title}
           now={now}
           following={following}
-          muted={nav.muted}
-          sharingEta={etaPinId !== null}
-          convoy={convoyStatus}
+          muted={trip.navigation.muted}
+          sharingEta={trip.sharingEta}
+          convoy={convoy.status}
+          who={chatAuthor}
           onQuickReport={
             live.chatAvailable
               ? async (text) => {
@@ -1014,16 +902,15 @@ export function LiveRoom({
               : undefined
           }
           sos={!mySos ? <SosButton docked onSend={sendSos} /> : null}
-          onToggleMute={nav.toggleMute}
+          onToggleMute={trip.navigation.toggleMute}
           onRecenter={() => setFollowing(true)}
           onOverview={() => {
             setFollowing(false);
             setOverviewNonce(Date.now());
           }}
           onExit={() => {
-            const arrived = nav.view.status === "arrived";
-            exitNavigation();
-            if (arrived) directions.close();
+            trip.navigation.stop();
+            setFollowing(true);
           }}
         />
       ) : isDesktop ? (
@@ -1040,6 +927,31 @@ export function LiveRoom({
           {panelBody}
         </BottomSheet>
       )}
+
+        {meetup.voting && (
+          <MeetupDialog
+            // Not on top of another dialog, and never while you're navigating.
+            open={meetup.popupOpen && !navActive && !pinDialog && !deleting}
+            onOpenChange={meetup.setPopupOpen}
+            poll={meetup.voting}
+            pins={live.pins}
+            people={meetupPeople}
+            memberCount={members.length}
+            everyoneVoted={meetup.everyoneVoted}
+            currentUserId={currentUserId}
+            canManage={meetup.canManage}
+            busy={meetup.busy}
+            who={chatAuthor}
+            onVote={meetup.toggleVote}
+            onDecide={meetup.decide}
+            onCancel={meetup.end}
+            onShow={(pinId) => {
+              meetup.setPopupOpen(false);
+              setFocus({ kind: "pin", id: pinId, nonce: Date.now() });
+              if (!isDesktop) setSnap("peek");
+            }}
+          />
+        )}
 
         {pinDialog && (
           <PinDialog

@@ -1,4 +1,4 @@
-import { distanceMeters, type LatLng } from "@/lib/geo/distance";
+import { distanceMeters, type LatLng } from "@pinpoint/core/geo/distance";
 
 type Coord = [number, number]; // [lng, lat]
 

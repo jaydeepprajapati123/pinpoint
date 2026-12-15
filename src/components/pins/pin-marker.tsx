@@ -1,5 +1,5 @@
 import { Lock } from "lucide-react";
-import type { Pin } from "@/lib/pins";
+import type { Pin } from "@pinpoint/core/pins";
 import { cn } from "@/lib/utils";
 import { PinIcon } from "./pin-icon";
 

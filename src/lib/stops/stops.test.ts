@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { distanceMeters } from "@/lib/geo/distance";
+import { distanceMeters } from "@pinpoint/core/geo/distance";
 import { buildOverpassQuery, toPlace } from "@/lib/places/overpass";
-import type { Place, PlacesProvider } from "@/lib/places/types";
-import type { Route, RoutingProvider } from "@/lib/routing/types";
+import type { Place, PlacesProvider } from "@pinpoint/core/places/types";
+import type { Route, RoutingProvider } from "@pinpoint/core/routing/types";
 import { findStops, searchWindowM } from "./find";
 import { corridor, cumulativeDistances, legAt, pointAlong, targetDistance } from "./geometry";
 import { preselect, rankStops } from "./rank";

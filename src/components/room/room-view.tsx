@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { LoginPanel } from "@/components/auth/login-panel";
 import { NameForm } from "@/components/auth/name-form";
@@ -9,38 +9,18 @@ import { JoinRoomForm } from "@/components/home/join-room-form";
 import { SetupNotice } from "@/components/setup-notice";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useRoom } from "@/hooks/use-room";
-import { friendlyError } from "@/lib/errors";
-import { formatRoomCode, isValidRoomCode, normalizeRoomCode, roomPath } from "@/lib/room-code";
-import { joinRoom } from "@/lib/rooms";
+import { useJoinRoom } from "@pinpoint/core/use-join-room";
+import { useRoom } from "@pinpoint/core/use-room";
+import { formatRoomCode, isValidRoomCode, normalizeRoomCode, roomPath } from "@pinpoint/core/room-code";
 import { LiveRoom } from "./live-room";
 import { RoomSkeleton } from "./room-skeleton";
-
-type JoinState =
-  | { status: "pending" }
-  | { status: "ok"; roomId: string }
-  | { status: "not_found" }
-  | { status: "rate_limited" }
-  | { status: "locked" }
-  | { status: "error"; message: string };
 
 export function RoomView({ code: rawCode }: { code: string }) {
   const auth = useAuth();
   const code = normalizeRoomCode(decodeURIComponent(rawCode));
-  const [join, setJoin] = useState<JoinState>({ status: "pending" });
-  const attemptedFor = useRef<string | null>(null);
-
   const hasProfile = auth.status === "ready" && auth.profile !== null;
   const validCode = isValidRoomCode(code);
-
-  // Opening /r/CODE is how you join: join_room is idempotent for existing members.
-  useEffect(() => {
-    if (!hasProfile || !validCode || attemptedFor.current === code) return;
-    attemptedFor.current = code;
-    joinRoom(code)
-      .then((result) => setJoin(result.status === "ok" ? { status: "ok", roomId: result.room_id } : result))
-      .catch((err) => setJoin({ status: "error", message: friendlyError(err) }));
-  }, [hasProfile, validCode, code]);
+  const join = useJoinRoom(code, hasProfile && validCode);
 
   if (auth.status === "unconfigured") {
     return (

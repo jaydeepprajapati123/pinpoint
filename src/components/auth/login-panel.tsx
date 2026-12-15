@@ -9,8 +9,8 @@ import { GOOGLE_AUTH_ENABLED, GoogleButton } from "@/components/account/google-b
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { friendlyError } from "@/lib/errors";
-import { displayNameSchema, emailSchema, firstError, passwordSchema } from "@/lib/schemas";
+import { friendlyError } from "@pinpoint/core/errors";
+import { displayNameSchema, emailSchema, firstError, passwordSchema } from "@pinpoint/core/schemas";
 import { cn } from "@/lib/utils";
 import { useAuth } from "./auth-provider";
 import { NameForm } from "./name-form";

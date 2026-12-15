@@ -13,35 +13,26 @@ import {
   Volume2,
   VolumeX,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { initials } from "@/components/member-avatar";
+import { initials } from "@pinpoint/core/members";
 import { MANEUVER_ICON } from "@/components/directions/directions-panel";
 import { Button } from "@/components/ui/button";
-import type { NavigationView } from "@/hooks/use-navigation";
-import { formatArrival, formatDistance, formatDuration } from "@/lib/directions";
-import { formatStepDistance } from "@/lib/navigation/progress";
-import type { Route } from "@/lib/routing/types";
+import { convoyGapAt, convoyText, type ConvoyStatus } from "@pinpoint/core/convoy";
+import type { NavigationView } from "@pinpoint/core/use-navigation";
+import { formatArrival, formatDistance, formatDuration } from "@pinpoint/core/directions";
+import { formatStepDistance } from "@pinpoint/core/navigation/progress";
+import { QUICK_REPORTS, type QuickReportId } from "@pinpoint/core/navigation/quick-reports";
+import type { Route } from "@pinpoint/core/routing/types";
 import { cn } from "@/lib/utils";
 
 /** Height of the footer card, so the map keeps the puck above it. */
 export const NAV_FOOTER_HEIGHT = 176;
 
-/** Where you are in a convoy: following its leader, or leading it. */
-export type ConvoyStatus = {
-  role: "following" | "leading";
-  /** The leader (following) or the furthest-behind member (leading). */
-  other: { name: string; color: string } | null;
-  /** Metres between you and `other` along the route; positive = they're ahead of you. */
-  gapM: number | null;
-};
+const REPORT_ICON: Record<QuickReportId, LucideIcon> = { fuel: Fuel, late: Clock, close: CarFront };
 
-/** One-tap updates sent to the room's chat while you drive. */
-const QUICK_REPORTS = [
-  { label: "Fuel stop", text: "Stopping for fuel", Icon: Fuel },
-  { label: "Running late", text: "Running late, go ahead without me", Icon: Clock },
-  { label: "Almost there", text: "Almost there", Icon: CarFront },
-] as const;
+type Who = (userId: string) => { name: string; color: string };
 
 /**
  * Turn-by-turn screen over the map, laid out like a sat-nav: the next maneuver in a banner at the
@@ -56,6 +47,7 @@ export function NavigationOverlay({
   muted,
   sharingEta = false,
   convoy = null,
+  who,
   onQuickReport,
   sos,
   onToggleMute,
@@ -72,6 +64,7 @@ export function NavigationOverlay({
   /** Your ETA is visible to the room. */
   sharingEta?: boolean;
   convoy?: ConvoyStatus | null;
+  who: Who;
   /** Sends a quick update to the room; omitted when chat isn't available. */
   onQuickReport?: (text: string) => Promise<void>;
   /** The SOS control. */
@@ -147,7 +140,7 @@ export function NavigationOverlay({
             Then <ThenIcon className="size-4" strokeWidth={2.6} aria-hidden />
           </div>
         )}
-        {convoy && <ConvoyStrip convoy={convoy} />}
+        {convoy && <ConvoyStrip convoy={convoy} other={convoy.otherId ? who(convoy.otherId) : null} />}
         {view.offRoute && !view.rerouting && progress && (
           <p className="pointer-events-auto mx-3 mt-2 w-fit rounded-full bg-amber-500 px-3 py-1 text-xs font-semibold text-white shadow">
             Off route
@@ -239,7 +232,9 @@ export function NavigationOverlay({
             {(onQuickReport || sos) && (
               <div className="flex gap-2" role="group" aria-label="Quick updates to the room">
                 {onQuickReport &&
-                  QUICK_REPORTS.map(({ label, text, Icon: ReportIcon }) => (
+                  QUICK_REPORTS.map(({ id, label, text }) => {
+                    const ReportIcon = REPORT_ICON[id];
+                    return (
                     <button
                       key={label}
                       type="button"
@@ -257,7 +252,8 @@ export function NavigationOverlay({
                       )}
                       <span className="truncate">{label}</span>
                     </button>
-                  ))}
+                    );
+                  })}
                 {sos}
               </div>
             )}
@@ -326,30 +322,13 @@ function Stat({ value, label, strong = false }: { value: string; label: string; 
 }
 
 /** "Following Arjun · 1.2 km ahead", with a meter of the gap. */
-function ConvoyStrip({ convoy }: { convoy: ConvoyStatus }) {
-  const { role, other, gapM } = convoy;
-  const gap = gapM === null ? null : Math.abs(gapM);
-  const together = gap !== null && gap < 150;
-  const text =
-    role === "following"
-      ? !other
-        ? "Following the convoy"
-        : gap === null
-          ? `Following ${other.name}`
-          : together
-            ? `With ${other.name}`
-            : `${other.name} is ${formatDistance(gap)} ${gapM! > 0 ? "ahead" : "behind"}`
-      : !other
-        ? "Leading · no one following yet"
-        : gap === null || together
-          ? "Leading · everyone is with you"
-          : `Leading · ${other.name} is ${formatDistance(gap)} behind`;
-  // Gap drawn on a 5 km scale, never quite touching either end.
-  const at = gap === null ? 0.5 : 0.12 + 0.76 * Math.min(1, gap / 5000);
+function ConvoyStrip({ convoy, other }: { convoy: ConvoyStatus; other: ReturnType<Who> | null }) {
+  const { role } = convoy;
+  const at = convoyGapAt(convoy.gapM);
 
   return (
     <div className="pointer-events-auto mx-1 mt-2 rounded-2xl bg-card/95 px-3.5 py-2.5 shadow-lg backdrop-blur md:mx-0 md:w-[26rem]" role="status">
-      <p className="text-sm font-semibold">{text}</p>
+      <p className="text-sm font-semibold">{convoyText(convoy, other?.name ?? null)}</p>
       {other && (
         <div className="relative mt-2 h-5" aria-hidden>
           <span className="absolute inset-x-1 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted" />

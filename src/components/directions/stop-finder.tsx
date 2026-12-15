@@ -18,11 +18,11 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { StopFinderState } from "@/hooks/use-stop-finder";
-import { formatDistance } from "@/lib/directions";
-import { STOP_CATEGORIES, STOP_CATEGORY_META, type StopCategory } from "@/lib/stops/categories";
-import { formatDetour, stopTargetOptions } from "@/lib/stops/client";
-import type { StopSuggestion } from "@/lib/stops/types";
+import type { StopFinderState } from "@pinpoint/core/use-stop-finder";
+import { formatDistance } from "@pinpoint/core/directions";
+import { STOP_CATEGORIES, STOP_CATEGORY_META, type StopCategory } from "@pinpoint/core/stops/categories";
+import { formatDetour, stopTargetOptions } from "@pinpoint/core/stops/client";
+import type { StopSuggestion } from "@pinpoint/core/stops/types";
 import { cn } from "@/lib/utils";
 
 export const CATEGORY_ICON: Record<StopCategory, LucideIcon> = {

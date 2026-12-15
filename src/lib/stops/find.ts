@@ -1,8 +1,8 @@
-import type { PlacesProvider } from "@/lib/places/types";
-import { waypointsOf, type Route, type RoutingProvider, type TravelMode } from "@/lib/routing/types";
+import type { PlacesProvider } from "@pinpoint/core/places/types";
+import { waypointsOf, type Route, type RoutingProvider, type TravelMode } from "@pinpoint/core/routing/types";
 import { corridor, cumulativeDistances, legAt, pointAlong, targetDistance } from "./geometry";
 import { preselect, rankStops } from "./rank";
-import type { StopsRequest, StopsResponse } from "./types";
+import type { StopsRequest, StopsResponse } from "@pinpoint/core/stops/types";
 
 /** How far from the route to look, by travel mode. */
 const SEARCH_RADIUS_M: Record<TravelMode, number> = { car: 1000, bike: 500, walk: 300 };

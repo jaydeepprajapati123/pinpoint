@@ -1,16 +1,16 @@
 "use client";
 
 import { useEffect, useEffectEvent, useState } from "react";
-import { friendlyError } from "@/lib/errors";
+import { friendlyError } from "@pinpoint/core/errors";
 import {
   WATCH_OPTIONS,
   geolocationErrorMessage,
   geolocationUnavailableReason,
   isPermissionDenied,
 } from "@/lib/geo/geolocation";
-import { approximateFix } from "@/lib/geo/approximate";
-import { SEND_POLICY, shouldSend, toFix, type Fix } from "@/lib/geo/throttle";
-import { sendLocation } from "@/lib/locations";
+import { approximateFix } from "@pinpoint/core/geo/approximate";
+import { SEND_POLICY, shouldSend, toFix, type Fix } from "@pinpoint/core/geo/throttle";
+import { sendLocation } from "@pinpoint/core/locations";
 
 /**
  * While `enabled`, watches the device position and sends it to the room, throttled by

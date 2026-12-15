@@ -5,8 +5,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MemberAvatar } from "@/components/member-avatar";
 import { Button } from "@/components/ui/button";
-import { MESSAGE_MAX, type ChatMessage } from "@/lib/chat";
-import { friendlyError } from "@/lib/errors";
+import { MESSAGE_MAX, type ChatMessage } from "@pinpoint/core/chat";
+import { friendlyError } from "@pinpoint/core/errors";
 import { cn } from "@/lib/utils";
 
 export type ChatAuthor = { name: string; color: string };

@@ -3,10 +3,10 @@
 import { MapPin, ShieldCheck, Siren } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { formatDistance } from "@/lib/directions";
-import { distanceMeters, type LatLng } from "@/lib/geo/distance";
-import { formatAgo } from "@/lib/geo/freshness";
-import type { SosAlert } from "@/lib/presence";
+import { formatDistance } from "@pinpoint/core/directions";
+import { distanceMeters, type LatLng } from "@pinpoint/core/geo/distance";
+import { formatAgo } from "@pinpoint/core/geo/freshness";
+import type { SosAlert } from "@pinpoint/core/presence";
 import { ConfirmDialog } from "./confirm-dialog";
 
 export type ActiveSos = { userId: string; name: string; sos: SosAlert };

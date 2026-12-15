@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { friendlyError } from "@/lib/errors";
-import type { Pin } from "@/lib/pins";
+import { friendlyError } from "@pinpoint/core/errors";
+import type { Pin } from "@pinpoint/core/pins";
 import {
   createPoll,
   deletePoll,
@@ -21,7 +21,7 @@ import {
   vote,
   withdrawVote,
   type Poll,
-} from "@/lib/polls";
+} from "@pinpoint/core/polls";
 import { cn } from "@/lib/utils";
 
 /** Polls over shared pins: "where shall we eat?" */

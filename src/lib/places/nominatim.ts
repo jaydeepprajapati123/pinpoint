@@ -1,6 +1,6 @@
 import { distanceToLineM } from "@/lib/stops/geometry";
-import { STOP_CATEGORY_META } from "@/lib/stops/categories";
-import type { Place, PlaceSearch, PlacesProvider } from "./types";
+import { STOP_CATEGORY_META } from "@pinpoint/core/stops/categories";
+import type { Place, PlaceSearch, PlacesProvider } from "@pinpoint/core/places/types";
 
 /**
  * The public Nominatim server (openstreetmap.org). Fair use only: at most 1 request per second, an

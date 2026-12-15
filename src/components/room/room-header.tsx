@@ -15,10 +15,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { copyToClipboard } from "@/lib/clipboard";
-import { formatRoomCode, roomPath } from "@/lib/room-code";
-import { friendlyError } from "@/lib/errors";
-import { closeRoom, leaveRoom, regenerateRoomCode, setRoomLocked } from "@/lib/rooms";
-import type { Room } from "@/lib/supabase/database.types";
+import { formatRoomCode, roomPath } from "@pinpoint/core/room-code";
+import { friendlyError } from "@pinpoint/core/errors";
+import { closeRoom, leaveRoom, regenerateRoomCode, setRoomLocked } from "@pinpoint/core/rooms";
+import type { Room } from "@pinpoint/core/database.types";
 import { cn } from "@/lib/utils";
 import { ThemePicker } from "@/components/theme-toggle";
 import { ConfirmDialog } from "./confirm-dialog";

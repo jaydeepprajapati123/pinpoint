@@ -3,18 +3,16 @@
 import { Car, Flag, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import type { ConvoyInvite } from "@pinpoint/core/use-trip";
 
 /** In the directions panel: offer to lead the room to this pin as a convoy. */
 export function ConvoyLeadToggle({
-  available,
-  reason,
+  blocked,
   leading,
   onToggle,
 }: {
-  /** Only for shared pins while you share your exact location. */
-  available: boolean;
-  /** Why it isn't available. */
-  reason: string | null;
+  /** Why you can't lead a convoy there, or null if you can. */
+  blocked: string | null;
   leading: boolean;
   onToggle: (on: boolean) => void;
 }) {
@@ -27,18 +25,17 @@ export function ConvoyLeadToggle({
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold">{leading ? "You're leading a convoy" : "Lead a convoy"}</p>
         <p className="text-xs text-muted-foreground">
-          {available
-            ? leading
+          {blocked ??
+            (leading
               ? "Once you start, the room can join and follow you here. You'll hear if someone falls 5+ min behind."
-              : "Invite the room to follow you here, and get told if anyone falls behind."
-            : reason}
+              : "Invite the room to follow you here, and get told if anyone falls behind.")}
         </p>
       </div>
       <Button
         size="sm"
         variant={leading ? "outline" : "secondary"}
         className="shrink-0 rounded-full"
-        disabled={!available}
+        disabled={blocked !== null}
         onClick={() => onToggle(!leading)}
       >
         {leading ? "Stop" : "Lead"}
@@ -46,8 +43,6 @@ export function ConvoyLeadToggle({
     </section>
   );
 }
-
-export type ConvoyInvite = { userId: string; leaderName: string; pinTitle: string };
 
 /** Banners inviting you to join someone's convoy. */
 export function ConvoyInvites({

@@ -10,3 +10,6 @@ public/vendor
 test-results
 playwright-report
 *.tsbuildinfo
+
+# The Expo app is built with EAS, not Vercel.
+mobile
