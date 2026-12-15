@@ -1,12 +1,14 @@
 "use client";
 
-import { Coffee, Loader2, MapPinPlus, Users, Utensils } from "lucide-react";
+import { Coffee, Loader2, MapPinPlus, Users, Utensils, Vote } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatDistance } from "@pinpoint/core/directions";
 import { friendlyError } from "@pinpoint/core/errors";
 import { fetchMeetingPlaces } from "@pinpoint/core/meet/client";
 import type { MeetCategory, MeetPlace } from "@pinpoint/core/meet/meet";
+import { MEETUP_PLACES } from "@pinpoint/core/meet/meetup";
+import { POLL_MIN_OPTIONS } from "@pinpoint/core/polls";
 import { cn } from "@/lib/utils";
 
 export type MeetPerson = { userId: string; name: string; lat: number; lng: number };
@@ -22,17 +24,27 @@ type State =
   | { status: "ready"; category: MeetCategory; places: MeetPlace[]; people: MeetPerson[] }
   | { status: "error"; category: MeetCategory; message: string };
 
-/** Suggests a café or restaurant that keeps everyone's trip (as the crow flies) about equally short. */
+/**
+ * Suggests cafés or restaurants that keep everyone's trip (as the crow flies) about equally short, and
+ * lets you put them to a vote in the room.
+ */
 export function MeetingPoint({
   people,
   onPin,
+  onAsk,
+  voteRunning,
 }: {
   /** Members on the map right now, you included. */
   people: MeetPerson[];
   onPin: (place: MeetPlace, category: MeetCategory) => Promise<void>;
+  /** Ask everyone to vote on these places. Undefined when voting isn't available. */
+  onAsk?: (places: MeetPlace[], category: MeetCategory) => Promise<void>;
+  /** One vote at a time. */
+  voteRunning: boolean;
 }) {
   const [state, setState] = useState<State>({ status: "idle" });
   const [pinning, setPinning] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
   const abort = useRef<AbortController | null>(null);
 
   const search = async (category: MeetCategory) => {
@@ -64,6 +76,16 @@ export function MeetingPoint({
     }
   };
 
+  const ask = async (places: MeetPlace[], category: MeetCategory) => {
+    if (!onAsk) return;
+    setAsking(true);
+    try {
+      await onAsk(places, category);
+    } finally {
+      setAsking(false);
+    }
+  };
+
   const active = state.status === "idle" ? null : state.category;
 
   return (
@@ -73,7 +95,9 @@ export function MeetingPoint({
       </h2>
       <div className="flex flex-col gap-2 rounded-3xl bg-muted/60 p-3">
         <p className="text-xs text-muted-foreground">
-          Places that keep the longest trip short for the {people.length} people on the map.
+          {people.length < 2
+            ? "Once two or more people share their location, find a place between you and let everyone vote."
+            : `Places that keep the longest trip short for the ${people.length} people on the map.`}
         </p>
         <div className="flex gap-1.5">
           {(Object.keys(CATEGORY_UI) as MeetCategory[]).map((c) => {
@@ -85,7 +109,7 @@ export function MeetingPoint({
                 variant={active === c ? "default" : "outline"}
                 className="rounded-full"
                 onClick={() => void search(c)}
-                disabled={state.status === "loading"}
+                disabled={state.status === "loading" || people.length < 2}
               >
                 {state.status === "loading" && state.category === c ? <Loader2 className="animate-spin" /> : <Icon />}
                 {label}
@@ -134,6 +158,18 @@ export function MeetingPoint({
               );
             })}
           </ul>
+        )}
+        {state.status === "ready" && onAsk && state.places.length >= POLL_MIN_OPTIONS && (
+          <Button
+            className="h-10 rounded-full"
+            onClick={() => void ask(state.places, state.category)}
+            disabled={asking || voteRunning || pinning !== null}
+          >
+            {asking ? <Loader2 className="animate-spin" /> : <Vote />}
+            {voteRunning
+              ? "A meetup vote is already running"
+              : `Ask everyone to vote on ${state.places.length > MEETUP_PLACES ? `the top ${MEETUP_PLACES}` : "these"}`}
+          </Button>
         )}
         {state.status === "ready" && state.places.length > 0 && (
           <p className="text-[11px] text-muted-foreground">Straight-line distances · places from OpenStreetMap</p>
