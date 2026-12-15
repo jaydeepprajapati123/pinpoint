@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "main": "index.ts",
   "dependencies": {
+    "@gorhom/bottom-sheet": "^5.2.14",
     "@maplibre/maplibre-react-native": "^11.5.2",
     "@supabase/supabase-js": "^2.120.0",
     "expo": "~58.1.3",
@@ -20,6 +21,7 @@
     "nativewind": "^4.2.7",
     "react": "19.3.0",
     "react-native": "0.88.2",
+    "react-native-gesture-handler": "~3.3.0",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",

@@ -6,16 +6,13 @@ import { MemberAvatar } from "@/components/member-avatar";
 import { etaText } from "@/components/pins/pin-details";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { distanceMeters, type LatLng } from "@pinpoint/core/geo/distance";
+import type { LatLng } from "@pinpoint/core/geo/distance";
 import { formatAgo, freshness } from "@pinpoint/core/geo/freshness";
-import { formatDistance } from "@pinpoint/core/directions";
 import type { MemberLocation } from "@pinpoint/core/locations";
+import { whereText } from "@pinpoint/core/members";
 import { removeMember, type MemberWithProfile } from "@pinpoint/core/rooms";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
-
-/** Within this distance (m) of a pin, a member is shown as "At <pin>". */
-const AT_PLACE_M = 150;
 
 export function MemberList({
   roomId,
@@ -168,38 +165,6 @@ export function MemberList({
       />
     </section>
   );
-}
-
-/** "At Café Mambo", "2.1 km away", "Not sharing location"… */
-function whereText({
-  isMe,
-  sharing,
-  location,
-  myPosition,
-  places,
-  approx,
-}: {
-  isMe: boolean;
-  sharing: boolean;
-  location: MemberLocation | undefined;
-  myPosition: LatLng | null;
-  places: { title: string; lat: number; lng: number }[];
-  approx: boolean;
-}): string {
-  if (!sharing) return "Not sharing location";
-  if (!location) return "Finding location…";
-  const suffix = approx ? " · approximate" : "";
-  if (!approx) {
-    let nearest: { title: string; d: number } | null = null;
-    for (const p of places) {
-      const d = distanceMeters(location, p);
-      if (d <= AT_PLACE_M && (!nearest || d < nearest.d)) nearest = { title: p.title, d };
-    }
-    if (nearest) return `At ${nearest.title}`;
-  }
-  if (isMe) return `Sharing your location${suffix}`;
-  if (myPosition) return `${formatDistance(distanceMeters(myPosition, location))} away${suffix}`;
-  return `On the map${suffix}`;
 }
 
 function FreshnessLabel({ sharing, location, now }: { sharing: boolean; location: MemberLocation | undefined; now: number }) {

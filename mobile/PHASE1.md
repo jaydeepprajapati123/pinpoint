@@ -30,7 +30,7 @@ phone or against the real Supabase project yet.
 | 9 | Share your location, then sign out | The sharing notification disappears and the website shows you stopped |
 | 10 | Turn on airplane mode and reopen the app after an hour | It says it's still trying to connect, not "Get started" |
 
-The [Phase 0 tests](PHASE0.md) still need doing. Their controls are in the room screen.
+The [Phase 0 tests](PHASE0.md) still need doing. Their controls are under **Show phone test tools** in the room.
 
 ## How it fits together
 

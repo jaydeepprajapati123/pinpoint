@@ -1,93 +1,129 @@
+import BottomSheet, { BottomSheetScrollView } from "@gorhom/bottom-sheet";
 import type { Room } from "@pinpoint/core/database.types";
 import { friendlyError } from "@pinpoint/core/errors";
-import { formatAgo } from "@pinpoint/core/geo/freshness";
+import { APPROX_CELL_M } from "@pinpoint/core/geo/approximate";
+import type { MemberLocation } from "@pinpoint/core/locations";
 import { formatRoomCode, roomPath } from "@pinpoint/core/room-code";
 import { leaveRoom, type MemberWithProfile } from "@pinpoint/core/rooms";
-import { formatTimeLeft } from "@pinpoint/core/share-timer";
+import { useRoomChannel, type ChannelStatus } from "@pinpoint/core/use-room-channel";
 import { useRouter } from "expo-router";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Alert, Linking, Pressable, ScrollView, Share, Switch, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import {
-  getShares,
-  getShareStats,
-  LocationBlockedError,
-  startSharing,
-  stopSharing,
-  subscribeSharing,
-} from "../lib/background-sharing";
-import type { ShareStats } from "../lib/share-stats";
-import { getSiteUrl } from "../lib/site";
-import { useFakeCrowd } from "../lib/use-fake-crowd";
-import { useRoomLive } from "../lib/use-room-live";
-import { RoomMap, type MapPerson } from "./room-map";
-import { BackButton, Button, ErrorText, TextButton } from "./ui";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Alert, Share, Text, useColorScheme, useWindowDimensions, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { getLastFix, getShares, stopSharing, subscribeSharing } from "@/lib/background-sharing";
+import { FALLBACK_COLOR } from "@/lib/colors";
+import { getSiteUrl } from "@/lib/site";
+import { CROWD_SIZE, useFakeCrowd } from "@/lib/use-fake-crowd";
+import { MemberList } from "./member-list";
+import { RoomMap, type MapFocus, type MapPerson } from "./room-map";
+import { ShareControls } from "./share-controls";
+import { TestTools } from "./test-tools";
+import { BackButton, ErrorText, TextButton } from "./ui";
 
-const FALLBACK_COLOR = "#64748b";
-const CROWD_SIZE = 20;
-const DURATIONS = [
-  { label: "Until I stop", ms: null },
-  { label: "2 min", ms: 2 * 60_000 },
-  { label: "1 h", ms: 60 * 60_000 },
-] as const;
+const HEADER_HEIGHT = 60;
+/** Sheet heights: the sharing switch, half the screen, nearly all of it. */
+const PEEK_HEIGHT = 112;
+const HALF = 0.45;
+const FULL = 0.88;
+
+const STATUS: Record<ChannelStatus, string> = {
+  connecting: "connecting…",
+  live: "live",
+  offline: "reconnecting…",
+};
 
 export function RoomScreen({
   room,
   members,
   userId,
+  refresh,
 }: {
   room: Room;
   members: MemberWithProfile[];
   userId: string;
+  refresh: () => Promise<void>;
 }) {
   const router = useRouter();
-  const { locations, status, error: loadError } = useRoomLive(room.id);
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const dark = useColorScheme() === "dark";
+  const { locations: received, presence, online, status, loadError, updatePresence } = useRoomChannel(room.id, userId);
   const shares = useSyncExternalStore(subscribeSharing, getShares);
-  const stats = useSyncExternalStore(subscribeSharing, getShareStats);
+  const fix = useSyncExternalStore(subscribeSharing, getLastFix);
   const share = shares.find((s) => s.roomId === room.id) ?? null;
+  const sharing = share !== null;
 
   const [now, setNow] = useState(Date.now);
-  const [approximate, setApproximate] = useState(share?.approximate ?? false);
-  const [durationMs, setDurationMs] = useState<number | null>(null);
+  const [focus, setFocus] = useState<MapFocus>(null);
+  const sheet = useRef<BottomSheet>(null);
+  const [sheetIndex, setSheetIndex] = useState(1);
   const [crowd, setCrowd] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<{ message: string; blocked: boolean } | null>(null);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(id);
   }, []);
 
-  const people = useMemo<MapPerson[]>(() => {
-    const byId = new Map(members.map((m) => [m.user_id, m.profile]));
-    return Object.values(locations)
-      .map((l) => ({
-        id: l.userId,
-        name: byId.get(l.userId)?.display_name ?? "?",
-        color: byId.get(l.userId)?.avatar_color ?? FALLBACK_COLOR,
-        lat: l.lat,
-        lng: l.lng,
-        accuracy: l.accuracy,
-        updatedAt: l.updatedAt,
-      }))
-      .sort((a, b) => Number(b.id === userId) - Number(a.id === userId));
-  }, [members, locations, userId]);
-  const fakes = useFakeCrowd(crowd ? CROWD_SIZE : 0, people[0] ?? null);
+  // Tells the others that the ~500 m area is on purpose.
+  const sharesArea = share?.approximate ?? false;
+  useEffect(() => updatePresence({ approximate: sharesArea || undefined }), [sharesArea, updatePresence]);
 
-  const toggle = async () => {
-    setPending(true);
-    setError(null);
-    try {
-      if (share) await stopSharing(room.id, userId);
-      else {
-        const until = durationMs === null ? null : Date.now() + durationMs;
-        await startSharing({ roomId: room.id, approximate, until }, userId);
-      }
-    } catch (err) {
-      setError({ message: friendlyError(err), blocked: err instanceof LocationBlockedError });
-    } finally {
-      setPending(false);
+  // Your own marker follows the phone directly instead of waiting for the server.
+  const locations = useMemo<Record<string, MemberLocation>>(() => {
+    if (!sharing || !fix) return received;
+    const updatedAt = Math.max(fix.at, received[userId]?.updatedAt ?? 0);
+    return { ...received, [userId]: { ...fix, userId, updatedAt } };
+  }, [received, sharing, fix, userId]);
+
+  // A position from someone who supposedly isn't sharing means we missed them turning it on.
+  const missedChange = members.some((m) => !m.is_sharing && m.user_id !== userId && received[m.user_id]);
+  useEffect(() => {
+    if (missedChange) void refresh();
+  }, [missedChange, refresh]);
+
+  const approximate = useMemo(() => {
+    const ids = new Set(Object.keys(presence).filter((id) => presence[id].approximate));
+    // A locked phone can't publish that, but its position is still exactly one grid cell wide.
+    for (const l of Object.values(received)) if (l.accuracy === APPROX_CELL_M && l.speed === null) ids.add(l.userId);
+    if (sharing) {
+      if (sharesArea) ids.add(userId);
+      else ids.delete(userId);
     }
+    return ids;
+  }, [presence, received, sharing, sharesArea, userId]);
+
+  const people = useMemo<MapPerson[]>(
+    () =>
+      members.flatMap((m) => {
+        const isMe = m.user_id === userId;
+        const location = m.is_sharing || (isMe && sharing) ? locations[m.user_id] : undefined;
+        if (!location) return [];
+        return [
+          {
+            userId: m.user_id,
+            name: m.profile?.display_name ?? "Unknown",
+            color: m.profile?.avatar_color ?? FALLBACK_COLOR,
+            isMe,
+            approximate: approximate.has(m.user_id),
+            location,
+          },
+        ];
+      }),
+    [members, locations, approximate, sharing, userId],
+  );
+  const fakes = useFakeCrowd(crowd ? CROWD_SIZE : 0, people[0]?.location ?? null);
+  const shown = useMemo(() => [...people, ...fakes], [people, fakes]);
+
+  const snapPoints = useMemo(
+    () => [PEEK_HEIGHT + insets.bottom, Math.round(height * HALF), Math.round(height * FULL)],
+    [insets.bottom, height],
+  );
+
+  const showOnMap = (id: string) => {
+    // A fully open sheet hides the map.
+    if (sheetIndex > 1) sheet.current?.snapToIndex(1);
+    setFocus({ userId: id, nonce: Date.now() });
   };
 
   const invite = () => {
@@ -99,14 +135,14 @@ export function RoomScreen({
   };
 
   const leave = async () => {
-    setError(null);
+    setLeaveError(null);
     try {
       // Off the phone first, so nothing is sent to a room this person has left.
       if (share) await stopSharing(room.id, userId);
       await leaveRoom(room.id);
       router.dismissTo("/");
     } catch (err) {
-      setError({ message: friendlyError(err), blocked: false });
+      setLeaveError(friendlyError(err));
     }
   };
 
@@ -124,120 +160,71 @@ export function RoomScreen({
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-background">
-      <View className="flex-row items-center gap-3 px-4 py-2">
+    <View className="flex-1 bg-background">
+      <RoomMap
+        people={shown}
+        now={now}
+        focus={focus}
+        // With the sheet fully open the map is hidden anyway, so frame for the half-open one.
+        insets={{ top: insets.top + HEADER_HEIGHT, bottom: snapPoints[Math.min(sheetIndex, 1)] }}
+      />
+
+      <View
+        className="absolute inset-x-3 flex-row items-center gap-3 rounded-2xl bg-card px-4 shadow-md"
+        style={{ top: insets.top + 4, height: HEADER_HEIGHT - 8 }}
+      >
         <BackButton />
         <View className="flex-1">
-          <Text className="text-base font-bold text-foreground" numberOfLines={1}>
+          <Text className="text-base font-bold text-card-foreground" numberOfLines={1}>
             {room.name}
           </Text>
-          <Text selectable className="text-sm text-muted-foreground">
-            {formatRoomCode(room.code)} · {status}
+          <Text selectable className="text-sm text-muted-foreground" numberOfLines={1}>
+            {formatRoomCode(room.code)} · {STATUS[status]}
           </Text>
         </View>
         <TextButton onPress={invite}>Invite</TextButton>
       </View>
 
-      <RoomMap people={[...people, ...fakes]} now={now} />
-
-      <ScrollView className="max-h-[45%] bg-card" contentContainerClassName="gap-3 p-4">
-        {!share && (
-          <>
-            <View className="flex-row gap-2">
-              {DURATIONS.map((d) => (
-                <Pressable
-                  key={d.label}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: durationMs === d.ms }}
-                  onPress={() => setDurationMs(d.ms)}
-                  className={`min-h-11 flex-1 items-center justify-center rounded-full px-2 ${durationMs === d.ms ? "bg-primary" : "bg-secondary"}`}
-                >
-                  <Text
-                    className={`text-sm font-semibold ${durationMs === d.ms ? "text-primary-foreground" : "text-secondary-foreground"}`}
-                  >
-                    {d.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            <ToggleRow label="Approximate (about 500 m)" value={approximate} onChange={setApproximate} />
-          </>
-        )}
-        <ErrorText>{error?.message ?? loadError}</ErrorText>
-        {error?.blocked && (
-          <Button variant="secondary" onPress={() => void Linking.openSettings()}>
-            Open settings
-          </Button>
-        )}
-        <Button variant={share ? "danger" : "primary"} onPress={() => void toggle()} pending={pending}>
-          {share ? "Stop sharing" : "Share my location"}
-        </Button>
-        {share && (
-          <Text className="text-sm text-muted-foreground">
-            {share.approximate ? "Sharing an approximate position" : "Sharing your exact position"}
-            {share.until !== null && ` · stops in ${formatTimeLeft(share.until, now)}`}
-          </Text>
-        )}
-
-        {members.map((m) => {
-          const location = locations[m.user_id];
-          return (
-            <View key={m.user_id} className="flex-row justify-between gap-3">
-              <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
-                {m.profile?.display_name ?? "?"}
-                {m.user_id === userId && " (you)"}
-              </Text>
-              <Text className="text-sm text-muted-foreground">
-                {location ? formatAgo(location.updatedAt, now) : m.is_sharing ? "Finding location…" : "Not sharing"}
-              </Text>
-            </View>
-          );
-        })}
-        <TextButton danger onPress={confirmLeave}>
-          Leave room
-        </TextButton>
-
-        {stats && <StatsPanel stats={stats} active={shares.length > 0} now={now} />}
-        <ToggleRow label={`Map test: ${CROWD_SIZE} moving people`} value={crowd} onChange={setCrowd} />
-      </ScrollView>
-    </SafeAreaView>
-  );
-}
-
-function ToggleRow({ label, value, onChange }: { label: string; value: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <View className="min-h-11 flex-row items-center justify-between gap-3">
-      <Text className="flex-1 text-sm text-foreground">{label}</Text>
-      <Switch accessibilityLabel={label} value={value} onValueChange={onChange} />
-    </View>
-  );
-}
-
-const percent = (level: number | null) => (level === null ? "?" : `${Math.round(level * 100)}%`);
-const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
-
-/** The numbers to write down after the locked-phone test. */
-function StatsPanel({ stats, active, now }: { stats: ShareStats; active: boolean; now: number }) {
-  const silentFor = now - (stats.lastSentAt ?? stats.startedAt);
-  const rows: [string, string][] = [
-    ["Started", formatAgo(stats.startedAt, now)],
-    ["Positions from phone", String(stats.fixes)],
-    ["Sent", `${stats.sent} (${stats.sentInBackground} in background)`],
-    ["Longest silence", seconds(active ? Math.max(stats.longestGapMs, silentFor) : stats.longestGapMs)],
-    ["Times not live (over 45 s)", String(stats.gapsOverLive)],
-    ["Failed sends", String(stats.failed)],
-    ["Battery", `${percent(stats.batteryAtStart)} → ${percent(stats.battery)}`],
-  ];
-  return (
-    <View className="gap-1 rounded-2xl bg-muted p-3">
-      <Text className="text-sm font-bold text-foreground">{active ? "Current test" : "Last test"}</Text>
-      {rows.map(([label, value]) => (
-        <View key={label} className="flex-row justify-between gap-3">
-          <Text className="text-sm text-muted-foreground">{label}</Text>
-          <Text className="text-sm font-medium text-foreground">{value}</Text>
-        </View>
-      ))}
-      {stats.lastError && <Text className="text-xs text-destructive">Last error: {stats.lastError}</Text>}
+      <BottomSheet
+        ref={sheet}
+        index={1}
+        snapPoints={snapPoints}
+        enableDynamicSizing={false}
+        onChange={setSheetIndex}
+        // Colours from global.css: the sheet takes style objects, not class names.
+        backgroundStyle={{ backgroundColor: dark ? "rgb(23 27 33)" : "rgb(255 255 255)" }}
+        handleIndicatorStyle={{ backgroundColor: dark ? "rgb(109 114 121)" : "rgb(161 165 171)" }}
+      >
+        <BottomSheetScrollView
+          contentContainerStyle={{ gap: 20, paddingHorizontal: 16, paddingBottom: insets.bottom + 24 }}
+        >
+          <ShareControls
+            roomId={room.id}
+            userId={userId}
+            share={share}
+            sharingInRoom={members.some((m) => m.user_id === userId && m.is_sharing)}
+            now={now}
+            refresh={refresh}
+          />
+          <ErrorText>{loadError}</ErrorText>
+          <MemberList
+            members={members}
+            userId={userId}
+            locations={locations}
+            online={online}
+            approximate={approximate}
+            now={now}
+            onFocus={showOnMap}
+          />
+          <View>
+            <ErrorText>{leaveError}</ErrorText>
+            <TextButton danger onPress={confirmLeave}>
+              Leave room
+            </TextButton>
+            <TestTools share={share} crowd={crowd} onCrowdChange={setCrowd} now={now} />
+          </View>
+        </BottomSheetScrollView>
+      </BottomSheet>
     </View>
   );
 }

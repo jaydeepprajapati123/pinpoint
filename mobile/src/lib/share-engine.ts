@@ -8,12 +8,15 @@ export type Share = {
   approximate: boolean;
   /** Stop sharing at this time (ms since epoch), or null to share until turned off. */
   until: number | null;
+  /** The chosen duration ("1 h"), to show which one is on. */
+  label?: string;
 };
 
 type Deps = {
   loadShares: () => Share[];
   saveShares: (shares: Share[]) => void;
-  send: (roomId: string, fix: Fix) => Promise<unknown>;
+  /** False when the server ignored the position, because it came too soon after the last one. */
+  send: (roomId: string, fix: Fix) => Promise<boolean>;
   /** Turns sharing off on the server, which also deletes the stored position. */
   stopOnServer: (roomId: string) => Promise<void>;
   onSent: () => void;
@@ -38,21 +41,26 @@ export function createShareEngine(deps: Deps) {
     deps.saveShares(deps.loadShares().filter((s) => s.roomId !== share.roomId || s.until !== share.until));
   };
 
-  const handleShare = async (share: Share, exact: Fix) => {
+  /** `exact` is null when only checking whether timed sharing has ended. */
+  const handleShare = async (share: Share, exact: Fix | null) => {
     if (busy.has(share.roomId)) return;
     busy.add(share.roomId);
     try {
       if (share.until !== null && deps.now() >= share.until) {
-        // Keep the share until the server confirms, so a failed request is retried on the next fix.
+        // Keep the share until the server confirms, so a failed request is retried later.
         await deps.stopOnServer(share.roomId);
         drop(share);
         return;
       }
+      if (!exact) return;
       const fix = share.approximate ? approximateFix(exact) : exact;
       if (!shouldSend(lastSent.get(share.roomId) ?? null, fix)) return;
-      await deps.send(share.roomId, fix);
-      lastSent.set(share.roomId, fix);
+      // Ignored: leave it unsent, so the next fix tries again instead of waiting for the heartbeat.
+      if (!(await deps.send(share.roomId, fix))) return;
       deps.onSent();
+      // If the precision changed while this was on its way, the next fix must go out regardless.
+      const current = deps.loadShares().find((s) => s.roomId === share.roomId);
+      if (current?.approximate === share.approximate) lastSent.set(share.roomId, fix);
     } catch (err) {
       const message = messageOf(err);
       deps.onFailed(message);
@@ -69,6 +77,10 @@ export function createShareEngine(deps: Deps) {
       if (fixes.length === 0) return;
       const newest = fixes.reduce((a, b) => (b.at > a.at ? b : a));
       await Promise.all(deps.loadShares().map((share) => handleShare(share, newest)));
+    },
+    /** Ends timed sharing that has run out, for when the phone has no GPS fix to trigger it. */
+    async endExpired(): Promise<void> {
+      await Promise.all(deps.loadShares().map((share) => handleShare(share, null)));
     },
     /** Makes the next fix go out straight away, e.g. after switching to an approximate position. */
     forget(roomId: string) {

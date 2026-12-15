@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { destination, type LatLng } from "@pinpoint/core/geo/distance";
-import type { MapPerson } from "../components/room-map";
+import type { MapPerson } from "@/components/room-map";
 
+export const CROWD_SIZE = 20;
 const COLORS = ["#e11d48", "#7c3aed", "#0891b2", "#ca8a04", "#16a34a"];
 
 /** People walking around `center`, only on this phone, to see whether the map keeps up. */
@@ -16,11 +17,18 @@ export function useFakeCrowd(count: number, center: LatLng | null): MapPerson[] 
 
   if (!on) return [];
   return Array.from({ length: count }, (_, i) => ({
-    id: `fake-${i}`,
-    name: `T${i + 1}`,
+    userId: `fake-${i}`,
+    name: `T ${i + 1}`,
     color: COLORS[i % COLORS.length],
-    ...destination(center, i * 37 + tick * (3 + (i % 4)), 80 + i * 25),
-    accuracy: 15,
-    updatedAt: Date.now(),
+    isMe: false,
+    approximate: false,
+    location: {
+      userId: `fake-${i}`,
+      ...destination(center, i * 37 + tick * (3 + (i % 4)), 80 + i * 25),
+      accuracy: 15,
+      heading: null,
+      speed: 3 + i,
+      updatedAt: Date.now(),
+    },
   }));
 }

@@ -1,4 +1,4 @@
-import { initials } from "@/components/member-avatar";
+import { initials } from "@pinpoint/core/members";
 import type { Freshness } from "@pinpoint/core/geo/freshness";
 import { cn } from "@/lib/utils";
 

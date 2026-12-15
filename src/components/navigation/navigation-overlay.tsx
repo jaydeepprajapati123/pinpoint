@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { initials } from "@/components/member-avatar";
+import { initials } from "@pinpoint/core/members";
 import { MANEUVER_ICON } from "@/components/directions/directions-panel";
 import { Button } from "@/components/ui/button";
 import type { NavigationView } from "@/hooks/use-navigation";

@@ -6,6 +6,9 @@ styling work, and does sharing survive an hour with the phone locked? See
 
 **Status:** the code is ready and bundles for Android and iOS. It hasn't run on a phone yet.
 
+**Since Phase 2**, the test controls are in the room's bottom sheet: drag it up and tap **Show phone test
+tools**.
+
 ## 1. Build the Android app
 
 Run these in `pinpoint/mobile`. You need a free [Expo account](https://expo.dev/signup).
@@ -37,7 +40,7 @@ Open the same room on the website in a second browser to watch the phone from th
 | 2 | Share and walk around | The website shows you moving |
 | 3 | **Share, lock the phone, leave it still for 15 min** | "Times not live" stays at 0 |
 | 4 | **Share, lock the phone, travel for 1 hour** | "Times not live" is 3 or less, and battery drops 10% or less |
-| 5 | Share for 2 min and lock the phone | You disappear from the website after about 2 min |
+| 5 | Share, tap **Stop sharing in 2 min**, lock the phone | You disappear from the website after about 2 min |
 | 6 | Share, then swipe the app away | Write down whether the website still shows you moving |
 | 7 | Turn on airplane mode for 2 min, then off | Sharing picks up again without opening the app |
 | 8 | Turn on Approximate and share | The website shows you up to about 350 m from your real spot |
@@ -46,7 +49,7 @@ Open the same room on the website in a second browser to watch the phone from th
 
 Leave test 4 running past one hour so it also crosses a login token renewal.
 
-The **Last test** panel in the room shows the numbers. Send a screenshot of it after tests 3 and 4, with the
+The **Current test** / **Last test** panel in the test tools shows the numbers. Send a screenshot of it after tests 3 and 4, with the
 phone model and Android version.
 
 **If tests 3 or 4 fail:** some brands (Xiaomi, Oppo, Vivo, OnePlus, Samsung) stop background apps. Set the

@@ -83,7 +83,7 @@ function JoinedRoom({ roomId, userId }: { roomId: string; userId: string }) {
     case "error":
       return <Message title="Couldn't load this room">{state.message}</Message>;
     case "ready":
-      return <RoomScreen room={state.room} members={state.members} userId={userId} />;
+      return <RoomScreen room={state.room} members={state.members} userId={userId} refresh={refresh} />;
   }
 }
 

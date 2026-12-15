@@ -3,7 +3,7 @@ import * as Location from "expo-location";
 import Storage from "expo-sqlite/kv-store";
 import * as TaskManager from "expo-task-manager";
 import { AppState, PermissionsAndroid, Platform } from "react-native";
-import { SEND_POLICY } from "@pinpoint/core/geo/throttle";
+import { SEND_POLICY, type Fix } from "@pinpoint/core/geo/throttle";
 import { sendLocation, setSharing } from "@pinpoint/core/locations";
 import { getSupabase } from "@pinpoint/core/platform";
 import { fixFromPhone } from "./fix";
@@ -55,6 +55,10 @@ const stats = cached<ShareStats | null>(STATS_KEY, null);
 export const getShares = shares.get;
 export const getShareStats = stats.get;
 
+/** This phone's latest exact position while sharing, so your own marker doesn't wait for the server. */
+let lastFix: Fix | null = null;
+export const getLastFix = () => lastFix;
+
 const updateStats = (update: (s: ShareStats) => ShareStats) => {
   const current = stats.get();
   if (current) stats.set(update(current));
@@ -89,9 +93,11 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TASK, async ({ 
     updateStats((s) => recordFailed(s, error.message));
     return;
   }
+  const fixes = data.locations.map(fixFromPhone);
+  lastFix = fixes.at(-1) ?? lastFix;
   const level = await batteryLevel();
-  updateStats((s) => ({ ...s, fixes: s.fixes + data.locations.length, battery: level ?? s.battery }));
-  await engine.handle(data.locations.map(fixFromPhone));
+  updateStats((s) => ({ ...s, fixes: s.fixes + fixes.length, battery: level ?? s.battery }));
+  await engine.handle(fixes);
   if (shares.get().length === 0) await stopUpdates();
 });
 
@@ -117,6 +123,8 @@ async function startUpdates() {
 }
 
 async function stopUpdates() {
+  lastFix = null;
+  changed();
   if (await Location.hasStartedLocationUpdatesAsync(TASK)) await Location.stopLocationUpdatesAsync(TASK);
 }
 
@@ -153,6 +161,14 @@ export async function startSharing(share: Share, userId: string): Promise<void> 
   }
 }
 
+/** Changes the timer or precision of sharing that's already on. */
+export async function updateShare(roomId: string, patch: Partial<Omit<Share, "roomId">>): Promise<void> {
+  shares.set(shares.get().map((s) => (s.roomId === roomId ? { ...s, ...patch } : s)));
+  // Switching precision must replace the position roommates see now, not at the next movement.
+  engine.forget(roomId);
+  if (lastFix) await engine.handle([lastFix]);
+}
+
 /** Stops sending first, so nothing goes out even if the server can't be reached. */
 export async function stopSharing(roomId: string, userId: string): Promise<void> {
   shares.set(shares.get().filter((s) => s.roomId !== roomId));
@@ -171,8 +187,16 @@ export async function stopAllSharing(): Promise<void> {
   await Promise.allSettled([stopUpdates(), ...rooms.map(stopOnServer)]);
 }
 
+/** Ends timed sharing even when the phone can't get a position. Called now and then while the app is open. */
+export async function endExpiredSharing(): Promise<void> {
+  if (shares.get().length === 0) return;
+  await engine.endExpired();
+  if (shares.get().length === 0) await stopUpdates();
+}
+
 /** On opening the app: the phone may have restarted or killed the task while sharing was on. */
 export async function resumeSharing(): Promise<void> {
+  await endExpiredSharing();
   if (shares.get().length === 0) return stopUpdates();
   const { granted } = await Location.getForegroundPermissionsAsync();
   if (granted) await startUpdates();

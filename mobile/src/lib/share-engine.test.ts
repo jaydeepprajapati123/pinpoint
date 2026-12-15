@@ -10,10 +10,10 @@ const share = (roomId: string, extra: Partial<Share> = {}): Share => ({
   ...extra,
 });
 
-function setup(initial: Share[], overrides: { send?: () => Promise<unknown>; stop?: () => Promise<void> } = {}) {
+function setup(initial: Share[], overrides: { send?: () => Promise<boolean>; stop?: () => Promise<void> } = {}) {
   let shares = initial;
   let time = 0;
-  const send = vi.fn<(roomId: string, fix: Fix) => Promise<unknown>>(overrides.send ?? (async () => true));
+  const send = vi.fn<(roomId: string, fix: Fix) => Promise<boolean>>(overrides.send ?? (async () => true));
   const stopOnServer = vi.fn<(roomId: string) => Promise<void>>(overrides.stop ?? (async () => {}));
   const onFailed = vi.fn();
   const engine = createShareEngine({
@@ -25,7 +25,8 @@ function setup(initial: Share[], overrides: { send?: () => Promise<unknown>; sto
     onFailed,
     now: () => time,
   });
-  return { engine, send, stopOnServer, onFailed, shares: () => shares, setTime: (t: number) => (time = t) };
+  const setShares = (next: Share[]) => (shares = next);
+  return { engine, send, stopOnServer, onFailed, shares: () => shares, setShares, setTime: (t: number) => (time = t) };
 }
 
 describe("share engine", () => {
@@ -83,6 +84,35 @@ describe("share engine", () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(t.onFailed).toHaveBeenCalledWith("network");
     expect(t.shares()).toHaveLength(1);
+  });
+
+  it("tries again on the next fix when the server ignored one as too soon", async () => {
+    const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const t = setup([share("a")], { send });
+    for (const at of [0, 1_000, 2_000]) await t.engine.handle([fixAt(at)]);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("replaces the exact position right after switching to approximate, even mid-send", async () => {
+    let finish = (_: boolean) => {};
+    const send = vi.fn().mockImplementationOnce(() => new Promise<boolean>((resolve) => (finish = resolve)));
+    send.mockResolvedValue(true);
+    const t = setup([share("a")], { send });
+    const sending = t.engine.handle([fixAt(0)]);
+    t.setShares([share("a", { approximate: true })]);
+    t.engine.forget("a");
+    finish(true);
+    await sending;
+    await t.engine.handle([fixAt(1_000)]);
+    expect(send.mock.calls[1][1]).toMatchObject({ accuracy: 500 });
+  });
+
+  it("ends a timed share without a GPS fix", async () => {
+    const t = setup([share("a", { until: 1_000 }), share("b", { until: 9_000 })]);
+    t.setTime(1_000);
+    await t.engine.endExpired();
+    expect(t.shares().map((s) => s.roomId)).toEqual(["b"]);
+    expect(t.send).not.toHaveBeenCalled();
   });
 
   it("gives up on a room where sharing was turned off elsewhere", async () => {
