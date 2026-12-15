@@ -2,9 +2,12 @@ import type { LatLng } from "@pinpoint/core/geo/distance";
 import { formatAgo, freshness } from "@pinpoint/core/geo/freshness";
 import type { MemberLocation } from "@pinpoint/core/locations";
 import { initials, whereText } from "@pinpoint/core/members";
+import type { Pin } from "@pinpoint/core/pins";
 import type { MemberWithProfile } from "@pinpoint/core/rooms";
+import UserMinus from "lucide-react-native/icons/user-minus";
 import { Pressable, Text, View } from "react-native";
 import { FALLBACK_COLOR } from "@/lib/colors";
+import { IconButton } from "./icon";
 
 /** Everyone in the room. Tapping someone who shares shows them on the map. */
 export function MemberList({
@@ -13,8 +16,10 @@ export function MemberList({
   locations,
   online,
   approximate,
+  places,
   now,
   onFocus,
+  onRemove,
 }: {
   members: MemberWithProfile[];
   userId: string;
@@ -22,8 +27,12 @@ export function MemberList({
   online: ReadonlySet<string>;
   /** Members sharing a ~500 m area on purpose. */
   approximate: ReadonlySet<string>;
+  /** Pins you can see, to say "At Café" when someone is there. */
+  places: Pin[];
   now: number;
   onFocus: (userId: string) => void;
+  /** For the room owner: take this person out of the room. */
+  onRemove: ((member: MemberWithProfile) => void) | undefined;
 }) {
   const me = members.find((m) => m.user_id === userId);
   const myPosition: LatLng | null = me?.is_sharing ? (locations[userId] ?? null) : null;
@@ -44,46 +53,55 @@ export function MemberList({
           sharing: m.is_sharing,
           location,
           myPosition,
-          places: [],
+          places,
           approx: approximate.has(m.user_id),
         });
         return (
-          <Pressable
-            key={m.user_id}
-            accessibilityRole={location ? "button" : undefined}
-            accessibilityHint={location ? "Shows them on the map" : undefined}
-            disabled={!location}
-            onPress={() => onFocus(m.user_id)}
-            className="min-h-14 flex-row items-center gap-3 rounded-2xl bg-muted px-3 py-2 active:opacity-70"
-          >
-            <View>
-              <View
-                className={`size-10 items-center justify-center rounded-full ${state === "stale" ? "opacity-60" : ""}`}
-                style={{ backgroundColor: m.profile?.avatar_color ?? FALLBACK_COLOR }}
-              >
-                <Text className="text-sm font-bold text-white">{initials(name)}</Text>
+          <View key={m.user_id} className="flex-row items-center rounded-2xl bg-muted">
+            <Pressable
+              accessibilityRole={location ? "button" : undefined}
+              accessibilityHint={location ? "Shows them on the map" : undefined}
+              disabled={!location}
+              onPress={() => onFocus(m.user_id)}
+              className="min-h-14 flex-1 flex-row items-center gap-3 px-3 py-2 active:opacity-70"
+            >
+              <View>
+                <View
+                  className={`size-10 items-center justify-center rounded-full ${state === "stale" ? "opacity-60" : ""}`}
+                  style={{ backgroundColor: m.profile?.avatar_color ?? FALLBACK_COLOR }}
+                >
+                  <Text className="text-sm font-bold text-white">{initials(name)}</Text>
+                </View>
+                <View
+                  accessibilityLabel={isOnline ? "Has the room open" : "Doesn't have the room open"}
+                  className={`absolute -bottom-0.5 -right-0.5 size-3.5 rounded-full border-2 border-muted ${isOnline ? "bg-live" : "bg-stale"}`}
+                />
               </View>
-              <View
-                accessibilityLabel={isOnline ? "Has the room open" : "Doesn't have the room open"}
-                className={`absolute -bottom-0.5 -right-0.5 size-3.5 rounded-full border-2 border-muted ${isOnline ? "bg-live" : "bg-stale"}`}
+              <View className="flex-1">
+                <Text className="text-base font-semibold text-foreground" numberOfLines={1}>
+                  {name}
+                  {isMe && " (you)"}
+                  {m.role === "owner" && " · owner"}
+                </Text>
+                <Text className="text-sm text-muted-foreground" numberOfLines={1}>
+                  {where}
+                </Text>
+              </View>
+              {location && (
+                <Text className={`text-sm ${state === "live" ? "font-semibold text-live" : "text-muted-foreground"}`}>
+                  {state === "live" ? "Live" : formatAgo(location.updatedAt, now)}
+                </Text>
+              )}
+            </Pressable>
+            {onRemove && !isMe && (
+              <IconButton
+                icon={UserMinus}
+                label={`Remove ${name}`}
+                color="muted-foreground"
+                onPress={() => onRemove(m)}
               />
-            </View>
-            <View className="flex-1">
-              <Text className="text-base font-semibold text-foreground" numberOfLines={1}>
-                {name}
-                {isMe && " (you)"}
-                {m.role === "owner" && " · owner"}
-              </Text>
-              <Text className="text-sm text-muted-foreground" numberOfLines={1}>
-                {where}
-              </Text>
-            </View>
-            {location && (
-              <Text className={`text-sm ${state === "live" ? "font-semibold text-live" : "text-muted-foreground"}`}>
-                {state === "live" ? "Live" : formatAgo(location.updatedAt, now)}
-              </Text>
             )}
-          </Pressable>
+          </View>
         );
       })}
     </View>

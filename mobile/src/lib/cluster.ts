@@ -8,7 +8,7 @@ export const NO_CLUSTER_ZOOM = 18;
 const WORLD_PX = 512;
 
 /** Where a position falls on the flat world map at this zoom (Web Mercator). */
-function toPixels({ lat, lng }: LatLng, zoom: number) {
+export function toPixels({ lat, lng }: LatLng, zoom: number) {
   const size = WORLD_PX * 2 ** zoom;
   const sin = Math.sin((lat * Math.PI) / 180);
   return {

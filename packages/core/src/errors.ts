@@ -5,6 +5,13 @@ const MESSAGES: Record<string, string> = {
   not_room_owner: "Only the room owner can do that.",
   not_sharing: "Location sharing is off for this room.",
   too_many_pins: "You've reached the pin limit for this room. Delete some pins first.",
+  pin_not_found: "That pin was removed.",
+  too_many_messages: "You're sending messages too fast. Wait a minute and try again.",
+  too_many_polls: "This room has too many open polls. Close some first.",
+  not_poll_owner: "Only the person who started the poll or the room owner can do that.",
+  poll_closed: "This poll is closed.",
+  poll_not_found: "That poll was deleted.",
+  poll_bad_option: "One of those pins was removed or isn't shared with the room any more.",
 };
 
 /** Turns Supabase/Postgres errors into something a person can act on. */

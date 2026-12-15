@@ -46,6 +46,14 @@ export async function deleteMessage(id: string): Promise<void> {
   if (error) throw error;
 }
 
+/**
+ * Messages from other people after `since` (a message's `created_at`, or "" for all of them). Compared
+ * by time rather than by position, so deleting the last message you read doesn't make old ones new.
+ */
+export function messagesSince(list: ChatMessage[], since: string, currentUserId: string): ChatMessage[] {
+  return list.filter((m) => m.user_id !== currentUserId && m.created_at.localeCompare(since) > 0);
+}
+
 /** Adds or replaces messages by id, keeping them in time order and at most `MESSAGE_HISTORY * 2`. */
 export function mergeMessages(list: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
   const byId = new Map(list.map((m) => [m.id, m]));

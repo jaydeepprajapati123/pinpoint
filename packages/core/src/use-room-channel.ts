@@ -62,6 +62,8 @@ export type RoomLive = {
   messages: ChatMessage[];
   /** False when chat isn't set up in the database (migration not run). */
   chatAvailable: boolean;
+  /** True once the chat history has been loaded at least once. */
+  messagesLoaded: boolean;
   /** Show a message you just posted right away (the broadcast may arrive later). */
   applyMessage: (message: ChatMessage) => void;
   forgetMessage: (id: string) => void;
@@ -100,6 +102,7 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
   const reloadPollsRef = useRef<() => void>(() => {});
   const [reactionsAvailable, setReactionsAvailable] = useState(true);
   const [chatAvailable, setChatAvailable] = useState(true);
+  const [messagesLoaded, setMessagesLoaded] = useState(false);
   const channelRef = useRef<RealtimeChannel | null>(null);
   /** Your current presence extras, re-sent on every (re)connect. */
   const mine = useRef<PresenceExtras>({});
@@ -142,6 +145,7 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
         if (cancelled) return;
         setMessages((prev) => mergeMessages(prev, rows));
         setChatAvailable(true);
+        setMessagesLoaded(true);
       } catch {
         if (!cancelled) setChatAvailable(false);
       }
@@ -262,6 +266,7 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       channelRef.current = null;
       setPresence({});
       setMessages([]);
+      setMessagesLoaded(false);
       setReactionsByKey({});
       setPolls([]);
       setPollsLoaded(false);
@@ -331,6 +336,7 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     reloadPolls,
     messages,
     chatAvailable,
+    messagesLoaded,
     applyMessage,
     forgetMessage,
     status,

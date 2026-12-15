@@ -71,13 +71,15 @@ export function TextButton({
   );
 }
 
-export function Field({ label, ...props }: TextInputProps & { label: string }) {
+export function Field({ label, multiline = false, ...props }: TextInputProps & { label: string }) {
   return (
     <View className="gap-1.5">
       <Text className="text-sm font-medium text-foreground">{label}</Text>
       <TextInput
         accessibilityLabel={label}
-        className="h-12 rounded-2xl border border-input bg-card px-4 text-base text-foreground"
+        multiline={multiline}
+        textAlignVertical={multiline ? "top" : "center"}
+        className={`rounded-2xl border border-input bg-card px-4 text-base text-foreground ${multiline ? "max-h-36 min-h-24 py-3" : "h-12"}`}
         {...props}
       />
     </View>
