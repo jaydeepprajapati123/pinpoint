@@ -1,4 +1,7 @@
 import { isAbortError, postToApi } from "@pinpoint/core/api";
+import { DirectionsError } from "@pinpoint/core/directions";
+import type { DirectionsErrorCode } from "@pinpoint/core/routing/types";
+import { meetupTripsResponseSchema, type MeetupTripsRequest, type MeetupTripsResponse } from "./trips";
 import { meetResponseSchema, type MeetErrorCode, type MeetRequest, type MeetResponse } from "./meet";
 
 const MESSAGES: Record<MeetErrorCode, string> = {
@@ -31,5 +34,21 @@ export async function fetchMeetingPlaces(request: MeetRequest, signal?: AbortSig
   }
   const parsed = meetResponseSchema.safeParse(body);
   if (!parsed.success) throw new MeetError("places_unavailable");
+  return parsed.data;
+}
+
+/** Everyone's way to the meetup, with shared trips for people who start near each other. */
+export async function fetchMeetupTrips(request: MeetupTripsRequest, signal?: AbortSignal): Promise<MeetupTripsResponse> {
+  let res: Response;
+  try {
+    res = await postToApi("/api/meet/trips", request, signal);
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    throw new DirectionsError("network");
+  }
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new DirectionsError((body as { error?: DirectionsErrorCode } | null)?.error ?? "unavailable");
+  const parsed = meetupTripsResponseSchema.safeParse(body);
+  if (!parsed.success) throw new DirectionsError("unavailable");
   return parsed.data;
 }

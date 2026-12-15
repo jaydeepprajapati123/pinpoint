@@ -15,18 +15,21 @@ import { useBattery } from "@/hooks/use-battery";
 import { StopFinder } from "@/components/directions/stop-finder";
 import { WeatherAlongRoute } from "@/components/directions/weather-along-route";
 import { RoomMap, type MapFocus, type MapPerson, type MapPin } from "@/components/map/room-map-loader";
-import type { MapInsets } from "@/components/map/room-map";
+import type { MapInsets, MapTrips } from "@/components/map/room-map";
 import { roomPath } from "@pinpoint/core/room-code";
 import { PinDialog, type PinDialogTarget } from "@/components/pins/pin-dialog";
 import { PinList } from "@/components/pins/pin-list";
 import { Button } from "@/components/ui/button";
-import { useDirections } from "@/hooks/use-directions";
+import { isPickUp, pickUpStop, useDirections } from "@/hooks/use-directions";
+import { useMeetup } from "@/hooks/use-meetup";
+import { useMeetupTrips } from "@/hooks/use-meetup-trips";
 import { useStopFinder } from "@/hooks/use-stop-finder";
 import { useLocationSharing } from "@/hooks/use-location-sharing";
 import { useNow } from "@/hooks/use-now";
 import { useRoomChannel } from "@/hooks/use-room-channel";
 import { deleteMessage, sendMessage } from "@pinpoint/core/chat";
 import { stragglers } from "@pinpoint/core/convoy";
+import { isMeetup, startMeetup } from "@pinpoint/core/meet/meetup";
 import { addReaction, removeReaction, summarizeReactions } from "@pinpoint/core/reactions";
 import { freshEtas, shouldResendEta, type EtaShare } from "@pinpoint/core/eta";
 import { loadApproximate, loadShareTimer, saveApproximate, saveShareTimer } from "@/lib/share-settings";
@@ -37,7 +40,7 @@ import { geolocationErrorMessage, getCurrentPosition, isGeolocationError } from 
 import type { ConvoyLead, SosAlert } from "@pinpoint/core/presence";
 import { setSharing, type MemberLocation } from "@pinpoint/core/locations";
 import { createPin, deletePin, PIN_TITLE_MAX, updatePin, type Pin } from "@pinpoint/core/pins";
-import { MAX_VIA } from "@pinpoint/core/routing/types";
+import { MAX_VIA, type TravelMode } from "@pinpoint/core/routing/types";
 import { STOP_CATEGORY_META, type StopCategory } from "@pinpoint/core/stops/categories";
 import type { StopSuggestion } from "@pinpoint/core/stops/types";
 import type { MemberWithProfile } from "@pinpoint/core/rooms";
@@ -48,6 +51,7 @@ import { ConfirmDialog } from "./confirm-dialog";
 import { ChatPanel } from "./chat-panel";
 import { ConvoyInvites, ConvoyLeadToggle, type ConvoyInvite } from "./convoy";
 import { MeetingPoint } from "./meeting-point";
+import { MeetupDialog, MeetupPlan, MeetupVoteBanner } from "./meetup";
 import { PollsSection } from "./polls-section";
 import { MemberList } from "./member-list";
 import { RoomHeader } from "./room-header";
@@ -265,7 +269,7 @@ export function LiveRoom({
   const { close: closeDirections, removeStop } = directions;
 
   // The pin you're heading to (or a stop) was deleted, or made private by someone else.
-  const missingStop = stopPinIds.find((id) => !live.pins.some((p) => p.id === id));
+  const missingStop = stopPinIds.find((id) => !isPickUp(id) && !live.pins.some((p) => p.id === id));
   useEffect(() => {
     if (directionsPinId && !live.pins.some((p) => p.id === directionsPinId)) {
       closeDirections();
@@ -600,9 +604,34 @@ export function LiveRoom({
     for (const p of live.polls) {
       if (knownPolls.current.has(p.id)) continue;
       knownPolls.current.add(p.id);
-      if (p.owner_id !== currentUserId) toast(`${authorName(p.owner_id)} started a poll: ${p.question}`);
+      if (p.owner_id === currentUserId) continue;
+      if (!isMeetup(p)) toast(`${authorName(p.owner_id)} started a poll: ${p.question}`);
+      // A meetup vote pops up by itself, except while you're navigating: then it waits until you're done.
+      else if (navActive) toast(`${authorName(p.owner_id)} asked where to meet up. You can vote after navigating.`);
     }
-  }, [live.polls, live.pollsLoaded, currentUserId, authorName]);
+  }, [live.polls, live.pollsLoaded, currentUserId, authorName, navActive]);
+
+  // Meetup: vote on suggested places, then see everyone's way to the chosen one.
+  const memberIds = useMemo(() => members.map((m) => m.user_id), [members]);
+  const meetup = useMeetup({
+    roomId: room.id,
+    roomOwnerId: room.owner_id,
+    polls: live.polls,
+    pins: live.pins,
+    memberIds,
+    online: live.online,
+    currentUserId,
+    now,
+    onChanged: live.reloadPolls,
+  });
+  const meetupPeople = useMemo(
+    () => people.map((p) => ({ userId: p.userId, lat: p.location.lat, lng: p.location.lng })),
+    [people],
+  );
+  const [meetupMode, setMeetupMode] = useState<TravelMode>("car");
+  const [showPaths, setShowPaths] = useState(true);
+  const pathsVisible = showPaths && directions.state.status === "idle";
+  const meetupTrips = useMeetupTrips(pathsVisible ? meetup.place : null, meetupPeople, meetupMode);
 
   const chatAuthor = useCallback(
     (userId: string) => {
@@ -611,6 +640,29 @@ export function LiveRoom({
     },
     [members],
   );
+
+  const { trips: roomTrips, key: tripsKey } = meetupTrips;
+  const mapTrips = useMemo<MapTrips | null>(
+    () =>
+      roomTrips && tripsKey
+        ? {
+            lines: roomTrips.map((t) => ({
+              coordinates: t.coordinates,
+              colors: t.userIds.map((id) => chatAuthor(id).color),
+            })),
+            frameKey: tripsKey,
+          }
+        : null,
+    [roomTrips, tripsKey, chatAuthor],
+  );
+  const meetupDirections = (place: Pin, pickUps: string[]) => {
+    const stops = pickUps.flatMap((userId) => {
+      const at = meetupPeople.find((p) => p.userId === userId);
+      return at ? [pickUpStop(userId, authorName(userId), at)] : [];
+    });
+    directions.start({ pinId: place.id, title: place.title, lat: place.lat, lng: place.lng }, meetupMode, stops);
+    setSnap("peek");
+  };
 
   const startNavigation = () => {
     setPlacing(false);
@@ -782,6 +834,29 @@ export function LiveRoom({
           {people.length === 0 && live.pins.length === 0 && !live.loadError && (
             <EmptyHint />
           )}
+          {meetup.place && directions.state.status === "idle" && (
+            <MeetupPlan
+              place={meetup.place}
+              trips={roomTrips}
+              missing={meetupTrips.missing}
+              sharingChecked={meetupTrips.sharingChecked}
+              notOnMap={memberIds.filter((id) => !people.some((p) => p.userId === id))}
+              loading={meetupTrips.loading}
+              error={meetupTrips.error}
+              mode={meetupMode}
+              now={now}
+              currentUserId={currentUserId}
+              canManage={meetup.canManage}
+              busy={meetup.busy !== null}
+              showPaths={showPaths}
+              who={chatAuthor}
+              onModeChange={setMeetupMode}
+              onRefresh={meetupTrips.refresh}
+              onTogglePaths={() => setShowPaths((on) => !on)}
+              onDirections={(pickUps) => meetup.place && meetupDirections(meetup.place, pickUps)}
+              onEnd={meetup.end}
+            />
+          )}
           <MemberList
             roomId={room.id}
             members={members}
@@ -801,8 +876,21 @@ export function LiveRoom({
               if (!isDesktop) setSnap("half");
             }}
           />
-          {directions.state.status === "idle" && people.length >= 2 && (
+          {directions.state.status === "idle" && members.length >= 2 && (
             <MeetingPoint
+              voteRunning={meetup.voting !== null}
+              onAsk={
+                live.pollsAvailable
+                  ? async (places, category) => {
+                      try {
+                        (await startMeetup(room.id, places, category)).forEach(live.applyPin);
+                      } catch (err) {
+                        toast.error(friendlyError(err));
+                      }
+                      live.reloadPolls();
+                    }
+                  : undefined
+              }
               people={people.map((p) => ({ userId: p.userId, name: p.isMe ? "you" : p.name, lat: p.location.lat, lng: p.location.lng }))}
               onPin={async (place, category) => {
                 try {
@@ -830,7 +918,7 @@ export function LiveRoom({
           {live.pollsAvailable && (
             <PollsSection
               roomId={room.id}
-              polls={live.polls}
+              polls={live.polls.filter((p) => !isMeetup(p))}
               pins={live.pins}
               currentUserId={currentUserId}
               isOwner={isOwner}
@@ -876,6 +964,7 @@ export function LiveRoom({
             });
           }}
           route={ready ? { coordinates: ready.route.coordinates, nonce: ready.nonce } : null}
+          trips={mapTrips}
           suggestions={
             finder.state.status === "ready"
               ? {
@@ -973,6 +1062,13 @@ export function LiveRoom({
               </Button>
             </div>
           )}
+          {meetup.voting && !meetup.popupOpen && (
+            <MeetupVoteBanner
+              poll={meetup.voting}
+              memberCount={members.length}
+              onOpen={() => meetup.setPopupOpen(true)}
+            />
+          )}
           <ConvoyInvites
             invites={convoyInvites}
             onJoin={joinConvoy}
@@ -1040,6 +1136,31 @@ export function LiveRoom({
           {panelBody}
         </BottomSheet>
       )}
+
+        {meetup.voting && (
+          <MeetupDialog
+            // Not on top of another dialog, and never while you're navigating.
+            open={meetup.popupOpen && !navActive && !pinDialog && !deleting}
+            onOpenChange={meetup.setPopupOpen}
+            poll={meetup.voting}
+            pins={live.pins}
+            people={meetupPeople}
+            memberCount={members.length}
+            everyoneVoted={meetup.everyoneVoted}
+            currentUserId={currentUserId}
+            canManage={meetup.canManage}
+            busy={meetup.busy}
+            who={chatAuthor}
+            onVote={meetup.toggleVote}
+            onDecide={meetup.decide}
+            onCancel={meetup.end}
+            onShow={(pinId) => {
+              meetup.setPopupOpen(false);
+              setFocus({ kind: "pin", id: pinId, nonce: Date.now() });
+              if (!isDesktop) setSnap("peek");
+            }}
+          />
+        )}
 
         {pinDialog && (
           <PinDialog
