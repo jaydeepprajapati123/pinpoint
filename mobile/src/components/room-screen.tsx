@@ -11,11 +11,14 @@ import { isMeetup, startMeetup } from "@pinpoint/core/meet/meetup";
 import { createMeetingPin } from "@pinpoint/core/meet/pin";
 import type { Notify } from "@pinpoint/core/notify";
 import { createPin, deletePin, updatePin, type Pin, type PinFields } from "@pinpoint/core/pins";
+import type { BatteryInfo } from "@pinpoint/core/presence";
 import { addReaction, removeReaction, summarizeReactions, type ReactionEmoji } from "@pinpoint/core/reactions";
 import { formatRoomCode } from "@pinpoint/core/room-code";
 import { removeMember, type MemberWithProfile } from "@pinpoint/core/rooms";
+import { locationWithSos } from "@pinpoint/core/sos";
 import { pickUpStop } from "@pinpoint/core/use-directions";
 import { useRoomChannel, type ChannelStatus } from "@pinpoint/core/use-room-channel";
+import { useSos } from "@pinpoint/core/use-sos";
 import { useTrip } from "@pinpoint/core/use-trip";
 import { Stack } from "expo-router";
 import EllipsisVertical from "lucide-react-native/icons/ellipsis-vertical";
@@ -23,12 +26,14 @@ import Lock from "lucide-react-native/icons/lock";
 import MapPinPlus from "lucide-react-native/icons/map-pin-plus";
 import MessageCircle from "lucide-react-native/icons/message-circle";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Pressable, Text, useColorScheme, useWindowDimensions, View } from "react-native";
+import { Alert, Pressable, Text, useColorScheme, useWindowDimensions, Vibration, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { finishSharing, getLastFix, getShares, subscribeSharing } from "@/lib/background-sharing";
+import { useBattery } from "@/lib/battery";
 import { FALLBACK_COLOR, THEME } from "@/lib/colors";
 import { confirm } from "@/lib/confirm";
-import { phoneDevice } from "@/lib/trip-device";
+import { useOpenRoom } from "@/lib/push";
+import { locateForSos, phoneDevice } from "@/lib/trip-device";
 import { useBackButton } from "@/lib/use-back-button";
 import { CROWD_SIZE, useFakeCrowd } from "@/lib/use-fake-crowd";
 import { useNotice, type Notice as RoomNotice } from "@/lib/use-notice";
@@ -48,9 +53,11 @@ import { PinForm, type PinTarget } from "./pin-form";
 import { PinList } from "./pin-list";
 import { PollForm } from "./poll-form";
 import { Polls } from "./polls";
+import { PushOffer } from "./push-settings";
 import { RoomMap, type MapFocus, type MapPerson, type MapSuggestions } from "./room-map";
 import { RoomOptions } from "./room-options";
 import { ShareControls } from "./share-controls";
+import { SosBanners, SosButton } from "./sos";
 import { StopCard } from "./stop-finder";
 import { TestTools } from "./test-tools";
 import { BackButton, ErrorText, TextButton } from "./ui";
@@ -62,6 +69,8 @@ const HALF = 0.45;
 const FULL = 0.88;
 /** An older position isn't where you are any more: ask the phone again before planning a route. */
 const USE_FIX_FOR_MS = 60_000;
+/** Wait, buzz, pause… (ms): hard to mistake for a message. */
+const SOS_VIBRATION = [0, 500, 250, 500, 250, 500];
 /** How close the map follows you. */
 const NAV_ZOOM = { car: 17, walk: 18, bike: 18 };
 
@@ -78,11 +87,14 @@ export function RoomScreen({
   room,
   members,
   userId,
+  startInChat,
   refresh,
 }: {
   room: Room;
   members: MemberWithProfile[];
   userId: string;
+  /** Opened from a chat notification. */
+  startInChat: boolean;
   refresh: () => Promise<void>;
 }) {
   const insets = useSafeAreaInsets();
@@ -106,7 +118,7 @@ export function RoomScreen({
   /** Where the sheet starts: lowered when it comes back after navigating. */
   const [sheetStart, setSheetStart] = useState(1);
   const [crowd, setCrowd] = useState(false);
-  const [panel, setPanel] = useState<OpenPanel | null>(null);
+  const [panel, setPanel] = useState<OpenPanel | null>(startInChat ? { kind: "chat" } : null);
   const [placing, setPlacing] = useState(false);
   const { notice, notify, dismiss } = useNotice();
   /** For the code shared with the website. */
@@ -116,6 +128,7 @@ export function RoomScreen({
   );
   const closePanel = useCallback(() => setPanel(null), []);
   const openChat = useCallback(() => setPanel({ kind: "chat" }), []);
+  useOpenRoom(room.id, openChat);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1_000);
@@ -125,6 +138,17 @@ export function RoomScreen({
   // Tells the others that the ~500 m area is on purpose.
   const sharesArea = share?.approximate ?? false;
   useEffect(() => updatePresence({ approximate: sharesArea || undefined }), [sharesArea, updatePresence]);
+
+  // A locked phone can't publish its battery, so it's also stored with the position.
+  const battery = useBattery(sharing);
+  useEffect(() => updatePresence({ battery: battery ?? undefined }), [battery, updatePresence]);
+  const batteries = useMemo(() => {
+    const out: Record<string, BatteryInfo> = {};
+    for (const l of Object.values(received)) if (l.battery) out[l.userId] = l.battery;
+    for (const [id, p] of Object.entries(presence)) if (p.battery) out[id] = p.battery;
+    if (battery) out[userId] = battery;
+    return out;
+  }, [received, presence, battery, userId]);
 
   // Your own marker follows the phone directly instead of waiting for the server.
   const locations = useMemo<Record<string, MemberLocation>>(() => {
@@ -154,7 +178,9 @@ export function RoomScreen({
     () =>
       members.flatMap((m) => {
         const isMe = m.user_id === userId;
-        const location = m.is_sharing || (isMe && sharing) ? locations[m.user_id] : undefined;
+        const shared = m.is_sharing || (isMe && sharing) ? locations[m.user_id] : undefined;
+        const sos = isMe ? undefined : live.sos[m.user_id];
+        const location = locationWithSos(m.user_id, shared, sos);
         if (!location) return [];
         return [
           {
@@ -163,11 +189,13 @@ export function RoomScreen({
             color: m.profile?.avatar_color ?? FALLBACK_COLOR,
             isMe,
             approximate: approximate.has(m.user_id),
+            sos: sos !== undefined,
+            battery: shared && batteries[m.user_id],
             location,
           },
         ];
       }),
-    [members, locations, approximate, sharing, userId],
+    [members, locations, live.sos, batteries, approximate, sharing, userId],
   );
   const fakes = useFakeCrowd(crowd ? CROWD_SIZE : 0, people[0]?.location ?? null);
   const shown = useMemo(() => [...people, ...fakes], [people, fakes]);
@@ -240,6 +268,47 @@ export function RoomScreen({
     navigation.start();
   };
   useBackButton(panel ? null : navigation.active ? navigation.stop : planning ? directions.close : null);
+
+  // --- SOS ---
+  const showSos = (id: string) => {
+    setPanel(null);
+    setVotePopup(false);
+    // While navigating, stop following you to show them.
+    setFollowing(false);
+    showOnMap("member", id);
+  };
+  const sos = useSos({
+    roomId: room.id,
+    userId,
+    memberIds,
+    nameOf,
+    live,
+    locate: locateForSos,
+    travelsWithYou: true,
+    notify: tell,
+    onRaised: (alert) => {
+      Vibration.vibrate(SOS_VIBRATION);
+      // The red banner is on the map; don't let a chat or a form hide it.
+      if (panel === null && !voteOpen) return;
+      Alert.alert(`${alert.name} sent an SOS`, "Their location is on the map.", [
+        { text: "Close", style: "cancel" },
+        { text: "Show", onPress: () => showSos(alert.userId) },
+      ]);
+    },
+  });
+  const inSos = useMemo(() => new Set(sos.others.map((a) => a.userId)), [sos.others]);
+  const sosBanners = (
+    <SosBanners
+      mine={sos.mine}
+      delivered={sos.delivered}
+      others={sos.others}
+      myPosition={sharing ? (locations[userId] ?? null) : null}
+      now={now}
+      onSafe={() => void sos.cancel()}
+      onShow={showSos}
+    />
+  );
+  const sosButton = sos.mine ? null : <SosButton stays={live.sosAvailable} onSend={sos.send} />;
 
   // "Until I arrive": sharing ends by itself.
   const stopsHere = navigation.arrived && (share?.untilArrival ?? false);
@@ -404,6 +473,8 @@ export function RoomScreen({
     [forgetMessage],
   );
 
+  const [noticeHeight, setNoticeHeight] = useState(0);
+
   const reportToRoom = async (text: string) => {
     try {
       await send(text);
@@ -475,15 +546,21 @@ export function RoomScreen({
         )}
         top={
           navigation.active ? null : placing ? (
-            <View
-              accessibilityLiveRegion="polite"
-              className="flex-row items-center gap-3 rounded-2xl bg-card px-4 shadow-md"
-            >
-              <Text className="flex-1 text-base font-semibold text-card-foreground">Tap the map where the pin goes</Text>
-              <TextButton onPress={() => setPlacing(false)}>Cancel</TextButton>
-            </View>
+            <>
+              {sosBanners}
+              <View
+                accessibilityLiveRegion="polite"
+                className="flex-row items-center gap-3 rounded-2xl bg-card px-4 shadow-md"
+              >
+                <Text className="flex-1 text-base font-semibold text-card-foreground">
+                  Tap the map where the pin goes
+                </Text>
+                <TextButton onPress={() => setPlacing(false)}>Cancel</TextButton>
+              </View>
+            </>
           ) : (
             <>
+              {sosBanners}
               {voting && !votePopup && (
                 <MeetupVoteBanner poll={voting} memberCount={members.length} onOpen={() => setVotePopup(true)} />
               )}
@@ -498,24 +575,28 @@ export function RoomScreen({
             </>
           )
         }
+        messageHeight={notice ? noticeHeight : 0}
         actions={
           <>
-            <MapButton
-              icon={MessageCircle}
-              label={unread > 0 ? `Open chat, ${unread} unread` : "Open chat"}
-              text="Chat"
-              badge={unread}
-              onPress={openChat}
-            />
-            <MapButton
-              icon={MapPinPlus}
-              label="Add a pin"
-              text="Pin"
-              onPress={() => {
-                setPlacing(true);
-                sheet.current?.snapToIndex(0);
-              }}
-            />
+            {sosButton}
+            <View className="flex-row gap-2">
+              <MapButton
+                icon={MessageCircle}
+                label={unread > 0 ? `Open chat, ${unread} unread` : "Open chat"}
+                text="Chat"
+                badge={unread}
+                onPress={openChat}
+              />
+              <MapButton
+                icon={MapPinPlus}
+                label="Add a pin"
+                text="Pin"
+                onPress={() => {
+                  setPlacing(true);
+                  sheet.current?.snapToIndex(0);
+                }}
+              />
+            </View>
           </>
         }
       />
@@ -526,7 +607,13 @@ export function RoomScreen({
           now={now}
           following={following}
           footerHeight={footerHeight}
-          notice={notice && <NoticeBar notice={notice} onDismiss={dismiss} />}
+          notice={
+            <>
+              {sosBanners}
+              {notice && <NoticeBar notice={notice} onDismiss={dismiss} />}
+            </>
+          }
+          sosButton={sosButton}
           who={authorOf}
           onFooterHeight={setFooterHeight}
           onReport={live.chatAvailable ? reportToRoom : undefined}
@@ -592,6 +679,7 @@ export function RoomScreen({
                 now={now}
                 refresh={refresh}
               />
+              <PushOffer />
               <ErrorText>{loadError}</ErrorText>
               {meetingAt && !planning && (
                 <MeetupPlan
@@ -611,6 +699,8 @@ export function RoomScreen({
                 online={online}
                 approximate={approximate}
                 headingTo={headingTo}
+                inSos={inSos}
+                batteries={batteries}
                 places={pins}
                 now={now}
                 onFocus={(id) => showOnMap("member", id)}
@@ -647,7 +737,11 @@ export function RoomScreen({
       )}
 
       {notice && !navigation.active && (
-        <View className="absolute inset-x-3" style={{ top: insets.top + HEADER_HEIGHT + 4, zIndex: 10, elevation: 10 }}>
+        <View
+          className="absolute inset-x-3"
+          style={{ top: insets.top + HEADER_HEIGHT + 4, zIndex: 10, elevation: 10 }}
+          onLayout={(e) => setNoticeHeight(e.nativeEvent.layout.height)}
+        >
           <NoticeBar notice={notice} onDismiss={dismiss} />
         </View>
       )}

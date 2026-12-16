@@ -1,6 +1,8 @@
 import type { Freshness } from "@pinpoint/core/geo/freshness";
 import { initials } from "@pinpoint/core/members";
+import { isLowBattery, type BatteryInfo } from "@pinpoint/core/presence";
 import { Text, View } from "react-native";
+import { batteryPercent } from "./battery-level";
 
 /** Slower than this (m/s, ~2 km/h) there's no heading arrow: GPS heading is noise at rest. */
 const MIN_SPEED_FOR_HEADING = 0.6;
@@ -9,7 +11,7 @@ const MIN_SPEED_FOR_TAG = 2.2;
 
 const RING: Record<Freshness, string> = { live: "bg-live", recent: "bg-stale", stale: "bg-stale" };
 
-/** A member on the map: a bubble in their colour, ringed green while their position is live. */
+/** A member on the map: a bubble in their colour, ringed green while their position is live and red during an SOS. */
 export function MemberMarker({
   name,
   color,
@@ -17,6 +19,8 @@ export function MemberMarker({
   speed,
   freshness,
   approximate,
+  sos,
+  battery,
 }: {
   name: string;
   color: string;
@@ -25,8 +29,11 @@ export function MemberMarker({
   speed: number | null;
   freshness: Freshness;
   approximate: boolean;
+  sos: boolean;
+  battery: BatteryInfo | undefined;
 }) {
-  const stale = freshness === "stale";
+  // An SOS stays in full view, however old the position.
+  const stale = freshness === "stale" && !sos;
   const moving = !stale && speed !== null;
   const kmh = moving && speed >= MIN_SPEED_FOR_TAG ? Math.round(speed * 3.6) : null;
   return (
@@ -43,7 +50,7 @@ export function MemberMarker({
       {approximate && (
         <View className="absolute size-[62px] rounded-full border-2 border-dashed" style={{ borderColor: color }} />
       )}
-      <View className={`size-[50px] items-center justify-center rounded-full ${RING[freshness]}`}>
+      <View className={`size-[50px] items-center justify-center rounded-full ${sos ? "bg-sos" : RING[freshness]}`}>
         <View
           className="size-11 items-center justify-center rounded-full border-[3px] border-white"
           style={{ backgroundColor: color }}
@@ -53,12 +60,27 @@ export function MemberMarker({
           </Text>
         </View>
       </View>
-      {kmh !== null && (
-        <View className="absolute bottom-0 rounded-full bg-foreground px-2 py-0.5">
-          <Text allowFontScaling={false} className="text-[10px] font-semibold text-background">
-            {kmh} km/h
+      {battery && isLowBattery(battery) && (
+        <View className="absolute right-0 top-1 rounded-full border border-white bg-red-600 px-1.5 py-0.5">
+          <Text allowFontScaling={false} className="text-[10px] font-bold text-white">
+            {batteryPercent(battery)}
           </Text>
         </View>
+      )}
+      {sos ? (
+        <View className="absolute bottom-0 rounded-full border border-white bg-red-600 px-2 py-0.5">
+          <Text allowFontScaling={false} className="text-[11px] font-black text-white">
+            SOS
+          </Text>
+        </View>
+      ) : (
+        kmh !== null && (
+          <View className="absolute bottom-0 rounded-full bg-foreground px-2 py-0.5">
+            <Text allowFontScaling={false} className="text-[10px] font-semibold text-background">
+              {kmh} km/h
+            </Text>
+          </View>
+        )
       )}
     </View>
   );

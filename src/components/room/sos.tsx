@@ -7,12 +7,20 @@ import { formatDistance } from "@pinpoint/core/directions";
 import { distanceMeters, type LatLng } from "@pinpoint/core/geo/distance";
 import { formatAgo } from "@pinpoint/core/geo/freshness";
 import type { SosAlert } from "@pinpoint/core/presence";
+import type { ActiveSos } from "@pinpoint/core/use-sos";
 import { ConfirmDialog } from "./confirm-dialog";
 
-export type ActiveSos = { userId: string; name: string; sos: SosAlert };
-
 /** Red button that asks before sending an SOS with your exact position to the room. */
-export function SosButton({ onSend, docked = false }: { onSend: () => Promise<void>; docked?: boolean }) {
+export function SosButton({
+  onSend,
+  stays,
+  docked = false,
+}: {
+  onSend: () => Promise<void>;
+  /** It's stored, so it outlives this page and reaches phones that aren't showing the room. */
+  stays: boolean;
+  docked?: boolean;
+}) {
   const [confirming, setConfirming] = useState(false);
   return (
     <>
@@ -32,7 +40,7 @@ export function SosButton({ onSend, docked = false }: { onSend: () => Promise<vo
         open={confirming}
         onOpenChange={setConfirming}
         title="Send an SOS?"
-        description="Everyone in the room with it open gets an alert with your exact location, even if you aren't sharing your location. It stays until you say you're safe or close the room. This doesn't call emergency services."
+        description={`Everyone in the room${stays ? "" : " with it open"} gets an alert and sees your exact location, even if you aren't sharing your location. It stays until you say you're safe${stays ? "" : " or close the room"}. This doesn't call emergency services.`}
         confirmLabel="Send SOS"
         destructive
         onConfirm={onSend}
@@ -42,14 +50,29 @@ export function SosButton({ onSend, docked = false }: { onSend: () => Promise<vo
 }
 
 /** Shown to you while your SOS is active. */
-export function MySosBanner({ sos, now, onCancel }: { sos: SosAlert; now: number; onCancel: () => void }) {
+export function MySosBanner({
+  sos,
+  delivered,
+  now,
+  onCancel,
+}: {
+  sos: SosAlert;
+  /** False while the room may not have it yet. */
+  delivered: boolean;
+  now: number;
+  onCancel: () => void;
+}) {
   return (
     <div
       className="pointer-events-auto flex items-center gap-2 rounded-2xl bg-red-600 py-2 pr-2 pl-3.5 text-sm font-medium text-white shadow-lg animate-in fade-in slide-in-from-top-2"
       role="status"
     >
       <Siren className="size-4 shrink-0 animate-pulse" aria-hidden />
-      <span className="min-w-0 flex-1">SOS sent {formatAgo(sos.at, now)}. The room can see where you are.</span>
+      <span className="min-w-0 flex-1">
+        {delivered
+          ? `SOS sent ${formatAgo(sos.startedAt ?? sos.at, now)}. The room can see where you are.`
+          : "Sending your SOS… Not everyone may have it yet, so keep this page open."}
+      </span>
       <Button size="sm" variant="secondary" className="shrink-0 rounded-full" onClick={onCancel}>
         <ShieldCheck /> I&apos;m safe
       </Button>
@@ -82,7 +105,7 @@ export function SosAlerts({
           <span className="min-w-0 flex-1">
             <span className="font-semibold">{name} sent an SOS</span>
             <span className="block text-xs text-white/85">
-              {formatAgo(sos.at, now)}
+              {formatAgo(sos.startedAt ?? sos.at, now)}
               {me && ` · ${formatDistance(distanceMeters(me, sos))} from you`}
             </span>
           </span>

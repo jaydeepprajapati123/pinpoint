@@ -3,6 +3,7 @@ const MESSAGES: Record<string, string> = {
   profile_required: "Set your name first.",
   too_many_rooms: "You've created a lot of rooms in the last hour. Try again later.",
   not_room_owner: "Only the room owner can do that.",
+  not_room_member: "You're not in this room any more.",
   not_sharing: "Location sharing is off for this room.",
   too_many_pins: "You've reached the pin limit for this room. Delete some pins first.",
   pin_not_found: "That pin was removed.",
@@ -14,6 +15,12 @@ const MESSAGES: Record<string, string> = {
   poll_bad_option: "One of those pins was removed or isn't shared with the room any more.",
 };
 
+/** True when the database doesn't have this table or function: its migration hasn't been run. */
+export function isNotSetUp(error: unknown): boolean {
+  const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
+  return ["PGRST202", "PGRST205", "42P01", "42883"].includes(code);
+}
+
 /** Turns Supabase/Postgres errors into something a person can act on. */
 export function friendlyError(error: unknown): string {
   const message =
@@ -24,6 +31,9 @@ export function friendlyError(error: unknown): string {
   }
   if (/member_locations|update_my_location/.test(message) && /could not find|does not exist/i.test(message)) {
     return "Live location isn't set up in the database yet. Run supabase/migrations/20261125010000_live_location.sql in the Supabase SQL Editor.";
+  }
+  if (/push_token|sos_alerts|send_sos/.test(message) && isNotSetUp(error)) {
+    return "Notifications aren't set up in the database yet. Run supabase/migrations/20261215000000_sos_and_push.sql in the Supabase SQL Editor.";
   }
   if (/set_room_locked/.test(message) && /could not find|does not exist/i.test(message)) {
     return "Locking rooms isn't set up in the database yet. Run supabase/migrations/20261128000000_room_lock.sql in the Supabase SQL Editor.";

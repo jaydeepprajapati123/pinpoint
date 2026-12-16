@@ -9,6 +9,7 @@ import { Switch, Text, View } from "react-native";
 import { stopSharing } from "@/lib/background-sharing";
 import { confirm } from "@/lib/confirm";
 import { Panel } from "./panel";
+import { PushSettings } from "./push-settings";
 import { Button, Card, ErrorText, Hint, Notice } from "./ui";
 
 /** Owner controls, your account, and leaving. */
@@ -129,6 +130,8 @@ export function RoomOptions({
           </Button>
         </Card>
       )}
+
+      <PushSettings />
 
       <Card title="You">
         {isGuest && isOwner && (

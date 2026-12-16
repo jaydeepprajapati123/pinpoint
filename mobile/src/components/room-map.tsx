@@ -11,6 +11,7 @@ import { formatAccuracy, formatAgo, freshness } from "@pinpoint/core/geo/freshne
 import type { MemberLocation } from "@pinpoint/core/locations";
 import { MAP_STYLE_DARK_URL, MAP_STYLE_URL } from "@pinpoint/core/map-style";
 import type { Pin } from "@pinpoint/core/pins";
+import { isLowBattery, type BatteryInfo } from "@pinpoint/core/presence";
 import type { FeatureCollection, Polygon } from "geojson";
 import LocateFixed from "lucide-react-native/icons/locate-fixed";
 import Maximize from "lucide-react-native/icons/maximize";
@@ -33,6 +34,7 @@ import { centerOf, frameOf, toLine, type Line } from "@/lib/bounds";
 import { groupNearby } from "@/lib/cluster";
 import { markerAt, type MarkerShape } from "@/lib/hit-test";
 import { followedAt, useNavigationCamera, type MapNavigation } from "@/lib/use-navigation-camera";
+import { batteryPercent } from "./battery-level";
 import { IconButton, MapButton } from "./icon";
 import { ClusterMarker, MemberMarker } from "./member-marker";
 import { NavPuck } from "./nav-puck";
@@ -47,6 +49,8 @@ export type MapPerson = {
   isMe: boolean;
   approximate: boolean;
   location: MemberLocation;
+  sos?: boolean;
+  battery?: BatteryInfo;
 };
 
 /** Places suggested as a stop on the way. */
@@ -100,6 +104,7 @@ export function RoomMap({
   pinCard,
   suggestionCard,
   top,
+  messageHeight,
   actions,
 }: {
   people: MapPerson[];
@@ -124,6 +129,8 @@ export function RoomMap({
   suggestionCard: (stop: StopSuggestion, onClose: () => void) => ReactNode;
   /** Messages shown over the top of the map. */
   top: ReactNode;
+  /** Height of a message lying over the map, 0 when there is none. The cards start below it. */
+  messageHeight: number;
   /** Buttons shown over the bottom left of the map. */
   actions: ReactNode;
 }) {
@@ -251,7 +258,7 @@ export function RoomMap({
         navigating ? people.filter((p) => !p.isMe) : people,
         view.zoom,
         (p) => p.location,
-        (p) => p.isMe || p.userId === selectedId,
+        (p) => p.isMe || p.sos === true || p.userId === selectedId,
       ).map(
         (group): Target & { kind: "member" } => ({
           kind: "member",
@@ -421,8 +428,8 @@ export function RoomMap({
               key={person.userId}
               id={person.userId}
               lngLat={[location.lng, location.lat]}
-              style={{ zIndex: person.isMe ? 3 : 2 }}
-              accessibilityLabel={person.isMe ? `${person.name} (you)` : person.name}
+              style={{ zIndex: person.sos ? 4 : person.isMe ? 3 : 2 }}
+              accessibilityLabel={describe(person)}
               onPress={(e) => onMarkerPress(e, target)}
             >
               <MemberMarker
@@ -433,6 +440,8 @@ export function RoomMap({
                 speed={location.speed}
                 freshness={freshness(location.updatedAt, now)}
                 approximate={person.approximate}
+                sos={person.sos ?? false}
+                battery={person.battery}
               />
             </Marker>
           );
@@ -441,7 +450,7 @@ export function RoomMap({
           <Marker
             id="navigating"
             lngLat={[navigation.puck.lng, navigation.puck.lat]}
-            style={{ zIndex: 4 }}
+            style={{ zIndex: 5 }}
             accessibilityLabel="You"
           >
             <NavPuck bearing={navigation.puck.bearing - view.bearing} />
@@ -468,7 +477,7 @@ export function RoomMap({
 
       <View
         className="absolute inset-x-3 gap-2"
-        style={{ top: insets.top + (navigating ? 160 : 48) }}
+        style={{ top: insets.top + (navigating ? 160 : Math.max(COMPASS_SPACE, messageHeight + 12)) }}
         pointerEvents="box-none"
       >
         {failed && (
@@ -488,7 +497,9 @@ export function RoomMap({
           style={{ bottom: insets.bottom + 12 }}
           pointerEvents="box-none"
         >
-          <View className="flex-row gap-2">{actions}</View>
+          <View className="gap-2" pointerEvents="box-none">
+            {actions}
+          </View>
           <View className="flex-row gap-2">
             {places.length > 1 && (
               <MapButton
@@ -508,6 +519,15 @@ export function RoomMap({
     </View>
   );
 }
+
+const COMPASS_SPACE = 48;
+
+const describe = ({ name, isMe, sos, battery }: MapPerson) =>
+  [
+    isMe ? `${name} (you)` : name,
+    ...(sos ? ["SOS"] : []),
+    ...(battery && isLowBattery(battery) ? [`battery ${batteryPercent(battery)}`] : []),
+  ].join(", ");
 
 /** Kept apart from the people so the pins aren't redrawn every time someone moves. */
 const PinMarkers = memo(function PinMarkers({
@@ -566,6 +586,7 @@ function PersonCard({ person, now, onClose }: { person: MapPerson; now: number; 
           Updated {formatAgo(location.updatedAt, now)}
           {location.accuracy !== null && ` · ${formatAccuracy(location.accuracy)}`}
           {kmh !== null && ` · ${kmh} km/h`}
+          {person.battery && ` · battery ${batteryPercent(person.battery)}${person.battery.charging ? ", charging" : ""}`}
         </Text>
       </View>
       <IconButton icon={X} label="Close person" onPress={onClose} />

@@ -4,10 +4,12 @@ import { formatAgo, freshness } from "@pinpoint/core/geo/freshness";
 import type { MemberLocation } from "@pinpoint/core/locations";
 import { initials, whereText } from "@pinpoint/core/members";
 import type { Pin } from "@pinpoint/core/pins";
+import type { BatteryInfo } from "@pinpoint/core/presence";
 import type { MemberWithProfile } from "@pinpoint/core/rooms";
 import UserMinus from "lucide-react-native/icons/user-minus";
 import { Pressable, Text, View } from "react-native";
 import { FALLBACK_COLOR } from "@/lib/colors";
+import { BatteryLevel } from "./battery-level";
 import { IconButton } from "./icon";
 
 /** Everyone in the room. Tapping someone who shares shows them on the map. */
@@ -18,6 +20,8 @@ export function MemberList({
   online,
   approximate,
   headingTo,
+  inSos,
+  batteries,
   places,
   now,
   onFocus,
@@ -31,6 +35,9 @@ export function MemberList({
   approximate: ReadonlySet<string>;
   /** Where people who share their arrival time are going. */
   headingTo: Record<string, { title: string; arriveAt: number }>;
+  /** Members whose SOS is active. They can be shown on the map even if they aren't sharing. */
+  inSos: ReadonlySet<string>;
+  batteries: Record<string, BatteryInfo>;
   /** Pins you can see, to say "At Café" when someone is there. */
   places: Pin[];
   now: number;
@@ -52,6 +59,8 @@ export function MemberList({
         const location = m.is_sharing ? locations[m.user_id] : undefined;
         const state = location ? freshness(location.updatedAt, now) : null;
         const isOnline = isMe || online.has(m.user_id);
+        const sos = inSos.has(m.user_id);
+        const battery = m.is_sharing ? batteries[m.user_id] : undefined;
         const heading = headingTo[m.user_id];
         const where = whereText({
           isMe,
@@ -62,11 +71,14 @@ export function MemberList({
           approx: approximate.has(m.user_id),
         });
         return (
-          <View key={m.user_id} className="flex-row items-center rounded-2xl bg-muted">
+          <View
+            key={m.user_id}
+            className={`flex-row items-center rounded-2xl border-2 bg-muted ${sos ? "border-sos" : "border-transparent"}`}
+          >
             <Pressable
-              accessibilityRole={location ? "button" : undefined}
-              accessibilityHint={location ? "Shows them on the map" : undefined}
-              disabled={!location}
+              accessibilityRole={location || sos ? "button" : undefined}
+              accessibilityHint={location || sos ? "Shows them on the map" : undefined}
+              disabled={!location && !sos}
               onPress={() => onFocus(m.user_id)}
               className="min-h-14 flex-1 flex-row items-center gap-3 px-3 py-2 active:opacity-70"
             >
@@ -88,7 +100,11 @@ export function MemberList({
                   {isMe && " (you)"}
                   {m.role === "owner" && " · owner"}
                 </Text>
-                {heading ? (
+                {sos ? (
+                  <Text className="text-sm font-bold text-sos" numberOfLines={1}>
+                    Sent an SOS
+                  </Text>
+                ) : heading ? (
                   <Text className="text-sm font-medium text-primary" numberOfLines={1}>
                     Heading to {heading.title} · {etaText(heading.arriveAt, now)}
                   </Text>
@@ -98,10 +114,17 @@ export function MemberList({
                   </Text>
                 )}
               </View>
-              {location && (
-                <Text className={`text-sm ${state === "live" ? "font-semibold text-live" : "text-muted-foreground"}`}>
-                  {state === "live" ? "Live" : formatAgo(location.updatedAt, now)}
-                </Text>
+              {(location || battery) && (
+                <View className="items-end">
+                  {location && (
+                    <Text
+                      className={`text-sm ${state === "live" ? "font-semibold text-live" : "text-muted-foreground"}`}
+                    >
+                      {state === "live" ? "Live" : formatAgo(location.updatedAt, now)}
+                    </Text>
+                  )}
+                  {battery && <BatteryLevel battery={battery} />}
+                </View>
               )}
             </Pressable>
             {onRemove && !isMe && (

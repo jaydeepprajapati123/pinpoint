@@ -29,6 +29,7 @@ export function NavigationOverlay({
   following,
   footerHeight,
   notice,
+  sosButton,
   who,
   onFooterHeight,
   onReport,
@@ -41,8 +42,9 @@ export function NavigationOverlay({
   /** The map moves along with you. */
   following: boolean;
   footerHeight: number;
-  /** A message from the room, shown under the next turn. */
+  /** SOS alerts and messages from the room, shown under the next turn. */
   notice: ReactNode;
+  sosButton: ReactNode;
   who: Who;
   onFooterHeight: (height: number) => void;
   /** Sends an update to the room's chat; undefined when chat isn't available. */
@@ -110,7 +112,8 @@ export function NavigationOverlay({
         style={{ bottom: footerHeight + CONTROLS_GAP }}
         pointerEvents="box-none"
       >
-        <View className="flex-row items-end gap-2" pointerEvents="box-none">
+        <View className="items-start gap-2" pointerEvents="box-none">
+          {sosButton}
           {speedKmh !== null && (
             <View
               accessible
@@ -151,14 +154,24 @@ export function NavigationOverlay({
           <View className="flex-row items-center gap-1">
             <IconButton icon={X} label="Exit navigation" onPress={onExit} />
             {progress ? (
-              <View className="flex-1 flex-row">
-                <Stat
-                  value={formatArrival(progress.remainingS, now)}
-                  label={trip.sharingEta ? "arrival · shared" : "arrival"}
-                  strong
-                />
-                <Stat value={formatDistance(progress.remainingM)} label="left" />
-                <Stat value={formatDuration(progress.remainingS)} label="to go" />
+              // Two lines: side by side, "02:35 PM" and "1 h 25 min" don't fit on a 360 px wide phone.
+              <View accessible className="flex-1 items-center">
+                <View className="flex-row items-baseline gap-1.5">
+                  <Text maxFontSizeMultiplier={1.2} className="shrink-0 text-xl font-bold text-live">
+                    {formatArrival(progress.remainingS, now)}
+                  </Text>
+                  <Text maxFontSizeMultiplier={1.2} className="shrink text-xs text-muted-foreground" numberOfLines={1}>
+                    {trip.sharingEta ? "arrival · shared" : "arrival"}
+                  </Text>
+                </View>
+                <Text
+                  maxFontSizeMultiplier={1.2}
+                  className="text-base font-semibold text-card-foreground"
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {`${formatDuration(progress.remainingS)} · ${formatDistance(progress.remainingM)} left`}
+                </Text>
               </View>
             ) : (
               <Text className="flex-1 text-center text-base text-muted-foreground">Starting navigation…</Text>
@@ -229,24 +242,6 @@ function NextTurn({ trip }: { trip: Trip }) {
           </View>
         </>
       )}
-    </View>
-  );
-}
-
-function Stat({ value, label, strong = false }: { value: string; label: string; strong?: boolean }) {
-  return (
-    <View accessible className="flex-1 items-center">
-      <Text
-        maxFontSizeMultiplier={1.2}
-        className={`font-bold ${strong ? "text-xl text-live" : "text-lg text-card-foreground"}`}
-        numberOfLines={1}
-        adjustsFontSizeToFit
-      >
-        {value}
-      </Text>
-      <Text maxFontSizeMultiplier={1.2} className="text-xs text-muted-foreground" numberOfLines={1}>
-        {label}
-      </Text>
     </View>
   );
 }

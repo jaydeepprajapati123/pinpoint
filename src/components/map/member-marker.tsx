@@ -1,13 +1,12 @@
 import { initials } from "@pinpoint/core/members";
 import type { Freshness } from "@pinpoint/core/geo/freshness";
+import { isLowBattery } from "@pinpoint/core/presence";
 import { cn } from "@/lib/utils";
 
 /** Moving slower than this (m/s, ~2 km/h) hides the heading arrow: GPS heading is noise at rest. */
 const MIN_SPEED_FOR_HEADING = 0.6;
 /** From this speed (m/s, ~8 km/h) the bubble shows a speed tag. */
 const MIN_SPEED_FOR_TAG = 2.2;
-/** At or below this battery level (0–1) the bubble shows a warning badge. */
-const LOW_BATTERY = 0.2;
 
 /**
  * A member on the map: a bubble in their colour with a status ring (green = live, grey = old,
@@ -37,7 +36,7 @@ export function MemberMarker({
   const stale = freshness === "stale";
   const showHeading = heading !== null && (speed ?? 0) >= MIN_SPEED_FOR_HEADING && !stale;
   const kmh = !stale && speed !== null && speed >= MIN_SPEED_FOR_TAG ? Math.round(speed * 3.6) : null;
-  const lowBattery = battery && !battery.charging && battery.level <= LOW_BATTERY ? Math.round(battery.level * 100) : null;
+  const lowBattery = battery && isLowBattery(battery) ? Math.round(battery.level * 100) : null;
   const ring = sos ? "var(--sos)" : freshness === "live" ? "var(--live)" : "var(--stale)";
 
   return (
