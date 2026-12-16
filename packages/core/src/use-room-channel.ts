@@ -23,6 +23,7 @@ import {
   type MemberLocation,
 } from "@pinpoint/core/locations";
 import { fetchPins, newerPin, pinRemovedSchema, pinRowSchema, type Pin } from "@pinpoint/core/pins";
+import { createLiveList } from "@pinpoint/core/live-list";
 import { getSupabase } from "@pinpoint/core/platform";
 import { openChannel } from "@pinpoint/core/realtime";
 import { getServerClockOffset, subscribeServerClock } from "@pinpoint/core/server-clock";
@@ -115,6 +116,9 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
   const clockOffset = useSyncExternalStore(subscribeServerClock, getServerClockOffset, () => 0);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [reactionsByKey, setReactionsByKey] = useState<Record<string, Reaction>>({});
+  const [pinList] = useState(() => createLiveList(setPinsById));
+  const [reactionList] = useState(() => createLiveList(setReactionsByKey));
+  const [sosList] = useState(() => createLiveList(setSos));
   const [polls, setPolls] = useState<Poll[]>([]);
   const [pollsAvailable, setPollsAvailable] = useState(true);
   const [pollsLoaded, setPollsLoaded] = useState(false);
@@ -133,13 +137,26 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     pinsRef.current = pinsById;
   }, [pinsById]);
 
+  const applyPin = useCallback(
+    (pin: Pin) => pinList.change((prev) => ({ ...prev, [pin.id]: newerPin(prev[pin.id], pin) })),
+    [pinList],
+  );
+  const forgetPin = useCallback((id: string) => pinList.change((prev) => without(prev, id)), [pinList]);
+
+  const applyReaction = useCallback(
+    (reaction: Reaction, on: boolean) =>
+      reactionList.change((prev) =>
+        on ? { ...prev, [reactionKey(reaction)]: reaction } : without(prev, reactionKey(reaction)),
+      ),
+    [reactionList],
+  );
+
   useEffect(() => {
     const supabase = getSupabase();
     let cancelled = false;
 
     const upsertLocation = (location: MemberLocation) =>
       setLocations((prev) => ({ ...prev, [location.userId]: newer(prev[location.userId], location) }));
-    const upsertPin = (pin: Pin) => setPinsById((prev) => ({ ...prev, [pin.id]: newerPin(prev[pin.id], pin) }));
 
     const loadLocations = async () => {
       const rows = await fetchLocations(roomId);
@@ -152,27 +169,17 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     };
 
     const loadPins = async () => {
-      const rows = await fetchPins(roomId);
-      if (cancelled) return;
-      setPinsById(Object.fromEntries(rows.map((pin) => [pin.id, pin])));
+      const pins = await pinList.load(async () =>
+        Object.fromEntries((await fetchPins(roomId)).map((pin) => [pin.id, pin])),
+      );
+      if (!cancelled) setPinsById(pins);
     };
 
-    // Counts changes, to notice one that arrives while the list is loading.
-    let sosChanges = 0;
-    const changeSos = (change: (prev: Record<string, SosAlert>) => Record<string, SosAlert>) => {
-      sosChanges++;
-      setSos((prev) => change(prev ?? {}));
-    };
     const loadSos = async () => {
       try {
-        let before: number;
-        let rows: Record<string, SosAlert>;
-        do {
-          before = sosChanges;
-          rows = await fetchSos(roomId);
-          if (cancelled) return;
-        } while (before !== sosChanges);
-        setSos(rows);
+        const alerts = await sosList.load(() => fetchSos(roomId));
+        if (cancelled) return;
+        setSos(alerts);
         setSosAvailable(true);
       } catch (err) {
         if (!cancelled && isNotSetUp(err)) setSosAvailable(false);
@@ -194,9 +201,11 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
 
     const loadReactions = async () => {
       try {
-        const rows = await fetchReactions(roomId);
+        const reactions = await reactionList.load(async () =>
+          Object.fromEntries((await fetchReactions(roomId)).map((r) => [reactionKey(r), r])),
+        );
         if (cancelled) return;
-        setReactionsByKey(Object.fromEntries(rows.map((r) => [reactionKey(r), r])));
+        setReactionsByKey(reactions);
         setReactionsAvailable(true);
       } catch {
         if (!cancelled) setReactionsAvailable(false);
@@ -260,31 +269,33 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
           })
           .on("broadcast", { event: "sos_changed" }, ({ payload }) => {
             const parsed = sosRowSchema.safeParse(payload);
-            if (parsed.success) changeSos((prev) => ({ ...prev, [parsed.data.userId]: parsed.data.sos }));
+            if (parsed.success) sosList.change((prev) => ({ ...prev, [parsed.data.userId]: parsed.data.sos }));
           })
           .on("broadcast", { event: "sos_removed" }, ({ payload }) => {
             const parsed = sosRemovedSchema.safeParse(payload);
-            if (parsed.success) changeSos((prev) => without(prev, parsed.data.user_id));
+            if (parsed.success) sosList.change((prev) => without(prev ?? {}, parsed.data.user_id));
           })
           .on("broadcast", { event: "pin_upserted" }, ({ payload }) => {
             const parsed = pinRowSchema.safeParse(payload);
-            if (parsed.success) upsertPin(parsed.data);
+            if (parsed.success) applyPin(parsed.data);
           })
           .on("broadcast", { event: "pin_removed" }, ({ payload }) => {
             const parsed = pinRemovedSchema.safeParse(payload);
             if (!parsed.success) return;
             // "Removed" can also mean one of *your* pins was made private (maybe on another device),
             // in which case you should still see it. Reload your own pins instead of guessing.
-            if (pinsRef.current[parsed.data.id]?.owner_id === userId) void loadPins().catch(() => {});
-            else setPinsById((prev) => without(prev, parsed.data.id));
+            const { id } = parsed.data;
+            pinList.change((prev) => (prev[id]?.owner_id === userId ? prev : without(prev, id)));
+            const known = pinsRef.current[id];
+            if (!known || known.owner_id === userId) void loadPins().catch(() => {});
           })
           .on("broadcast", { event: "reaction_added" }, ({ payload }) => {
             const parsed = reactionSchema.safeParse(payload);
-            if (parsed.success) setReactionsByKey((prev) => ({ ...prev, [reactionKey(parsed.data)]: parsed.data }));
+            if (parsed.success) applyReaction(parsed.data, true);
           })
           .on("broadcast", { event: "reaction_removed" }, ({ payload }) => {
             const parsed = reactionSchema.safeParse(payload);
-            if (parsed.success) setReactionsByKey((prev) => without(prev, reactionKey(parsed.data)));
+            if (parsed.success) applyReaction(parsed.data, false);
           })
           .on("broadcast", { event: "poll_changed" }, ({ payload }) => {
             if (pollChangedSchema.safeParse(payload).success) schedulePolls();
@@ -335,7 +346,7 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       reloadPollsRef.current = () => {};
       close();
     };
-  }, [roomId, userId]);
+  }, [roomId, userId, applyPin, applyReaction, pinList, reactionList, sosList]);
 
   const updatePresence = useCallback((patch: Partial<PresenceExtras>) => {
     const next: PresenceExtras = { ...mine.current, ...shiftTimes(patch, getServerClockOffset()) };
@@ -371,11 +382,11 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
   const sos = useMemo(() => activeSos(storedSos, presence), [storedSos, presence]);
   const applySos = useCallback(
     (id: string, alert: SosAlert | null) =>
-      setSos((prev) => {
+      sosList.change((prev) => {
         if (!alert) return prev && without(prev, id);
         return { ...prev, [id]: shiftTimes({ sos: alert }, getServerClockOffset()).sos };
       }),
-    [],
+    [sosList],
   );
   const etas = useMemo(() => {
     const out: Record<string, EtaShare> = {};
@@ -383,24 +394,11 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     return out;
   }, [presence]);
 
-  const applyPin = useCallback(
-    (pin: Pin) => setPinsById((prev) => ({ ...prev, [pin.id]: newerPin(prev[pin.id], pin) })),
-    [],
-  );
-  const forgetPin = useCallback((id: string) => setPinsById((prev) => without(prev, id)), []);
-
   const pins = useMemo(
     () => Object.values(pinsById).sort((a, b) => b.created_at.localeCompare(a.created_at)),
     [pinsById],
   );
 
-  const applyReaction = useCallback(
-    (reaction: Reaction, on: boolean) =>
-      setReactionsByKey((prev) =>
-        on ? { ...prev, [reactionKey(reaction)]: reaction } : without(prev, reactionKey(reaction)),
-      ),
-    [],
-  );
   // Only reactions on pins you can still see.
   const reactions = useMemo(
     () => Object.values(reactionsByKey).filter((r) => r.pin_id in pinsById),
