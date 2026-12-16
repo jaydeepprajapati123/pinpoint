@@ -36,8 +36,11 @@ import { loadApproximate, loadShareTimer, saveApproximate, saveShareTimer } from
 import { shareTimerExpired, type ShareTimer } from "@pinpoint/core/share-timer";
 import { friendlyError } from "@pinpoint/core/errors";
 import { freshness } from "@pinpoint/core/geo/freshness";
-import { geolocationErrorMessage, getCurrentPosition, isGeolocationError } from "@/lib/geo/geolocation";
-import type { SosAlert } from "@pinpoint/core/presence";
+import { geolocationErrorMessage, geolocationUnavailableReason, getCurrentPosition } from "@/lib/geo/geolocation";
+import type { BatteryInfo } from "@pinpoint/core/presence";
+import { LocateError } from "@pinpoint/core/geo/locate-error";
+import { locationWithSos } from "@pinpoint/core/sos";
+import { useSos, type ActiveSos } from "@pinpoint/core/use-sos";
 import { setSharing, type MemberLocation } from "@pinpoint/core/locations";
 import { createPin, deletePin, updatePin, type Pin } from "@pinpoint/core/pins";
 import type { TravelMode } from "@pinpoint/core/routing/types";
@@ -55,9 +58,23 @@ import { PollsSection } from "./polls-section";
 import { MemberList } from "./member-list";
 import { RoomHeader } from "./room-header";
 import { ShareToggle } from "./share-toggle";
-import { MySosBanner, SosAlerts, SosButton, type ActiveSos } from "./sos";
+import { MySosBanner, SosAlerts, SosButton } from "./sos";
 
 const FALLBACK_COLOR = "#64748b";
+
+/** Exactly where you are now, for an SOS. */
+async function locateForSos() {
+  try {
+    const { coords } = await getCurrentPosition();
+    return {
+      lat: coords.latitude,
+      lng: coords.longitude,
+      accuracy: Number.isFinite(coords.accuracy) ? coords.accuracy : null,
+    };
+  } catch (err) {
+    throw new LocateError(geolocationUnavailableReason() ?? geolocationErrorMessage(err));
+  }
+}
 
 /** The room once joined: live map, sharing toggle and member list. */
 export function LiveRoom({
@@ -129,32 +146,6 @@ export function LiveRoom({
     return { ...live.locations, [currentUserId]: mine };
   }, [live.locations, fix, currentUserId]);
 
-  // Someone's SOS shows where they are even if they aren't sharing, unless their live position is newer.
-  const sosAlerts = useMemo<ActiveSos[]>(
-    () =>
-      members.flatMap((m) => {
-        const sos = m.user_id === currentUserId ? undefined : live.presence[m.user_id]?.sos;
-        return sos ? [{ userId: m.user_id, name: m.profile?.display_name ?? "Someone", sos }] : [];
-      }),
-    [members, live.presence, currentUserId],
-  );
-  const sosUsers = useMemo(() => new Set(sosAlerts.map((a) => a.userId)), [sosAlerts]);
-  const sosLocations = useMemo(() => {
-    const out: Record<string, MemberLocation> = {};
-    for (const { userId, sos } of sosAlerts) {
-      out[userId] = {
-        userId,
-        lat: sos.lat,
-        lng: sos.lng,
-        accuracy: sos.accuracy,
-        heading: null,
-        speed: null,
-        updatedAt: sos.at,
-      };
-    }
-    return out;
-  }, [sosAlerts]);
-
   // A live position from someone the member list says isn't sharing means we missed their
   // "sharing on" change (e.g. during a reconnect). Reload the members once to catch up.
   const missedSharingChange = members.some(
@@ -167,21 +158,21 @@ export function LiveRoom({
   const people = useMemo<MapPerson[]>(
     () =>
       members.flatMap((m) => {
+        const isMe = m.user_id === currentUserId;
         const shared = m.is_sharing ? locations[m.user_id] : undefined;
-        const sos = sosLocations[m.user_id];
-        const location = sos && (!shared || sos.updatedAt > shared.updatedAt) ? sos : shared;
+        const location = locationWithSos(m.user_id, shared, isMe ? undefined : live.sos[m.user_id]);
         if (!location) return [];
         return [
           {
             userId: m.user_id,
             name: m.profile?.display_name ?? "Unknown",
             color: m.profile?.avatar_color ?? FALLBACK_COLOR,
-            isMe: m.user_id === currentUserId,
+            isMe,
             location,
           },
         ];
       }),
-    [members, locations, sosLocations, currentUserId],
+    [members, locations, live.sos, currentUserId],
   );
 
   const authorName = useCallback(
@@ -315,49 +306,26 @@ export function LiveRoom({
     else if (arrivedWithTimer) stopTimedSharing("You've arrived, so location sharing is off.");
   }, [timerExpired, arrivedWithTimer, stopTimedSharing]);
 
-  // SOS: your exact position goes into presence until you say you're safe; refreshed every 30 s.
-  const [mySos, setMySos] = useState<SosAlert | null>(null);
-  const sendSos = async () => {
-    try {
-      const { coords } = await getCurrentPosition();
-      const sos: SosAlert = {
-        at: Date.now(),
-        lat: coords.latitude,
-        lng: coords.longitude,
-        accuracy: Number.isFinite(coords.accuracy) ? coords.accuracy : null,
-      };
-      setMySos(sos);
-      updatePresence({ sos });
-      vibrate(200);
-      toast.success("SOS sent. Everyone in the room with it open can see where you are.");
-    } catch (err) {
-      toast.error(isGeolocationError(err) ? geolocationErrorMessage(err) : friendlyError(err));
-    }
+  const announceSos = ({ userId, name }: ActiveSos) => {
+    toast.error(`${name} sent an SOS`, {
+      description: "Their location is on the map.",
+      duration: 20_000,
+      action: { label: "Show", onClick: () => setFocus({ kind: "member", id: userId, nonce: Date.now() }) },
+    });
+    vibrate([300, 150, 300, 150, 300]);
   };
-  const cancelSos = () => {
-    setMySos(null);
-    updatePresence({ sos: undefined });
-    toast("SOS cancelled. The room was told you're safe.");
-  };
-  const sosActive = mySos !== null;
-  useEffect(() => {
-    if (!sosActive) return;
-    const id = window.setInterval(() => {
-      getCurrentPosition()
-        .then(({ coords }) => {
-          const sos: SosAlert = {
-            at: Date.now(),
-            lat: coords.latitude,
-            lng: coords.longitude,
-            accuracy: Number.isFinite(coords.accuracy) ? coords.accuracy : null,
-          };
-          setMySos(sos);
-          updatePresence({ sos });
-        })
-        .catch(() => {});
-    }, 30_000);
-    return () => window.clearInterval(id);
-  }, [sosActive, updatePresence]);
+  const sos = useSos({
+    roomId: room.id,
+    userId: currentUserId,
+    memberIds,
+    nameOf: authorName,
+    live,
+    locate: locateForSos,
+    travelsWithYou: false,
+    notify,
+    onRaised: announceSos,
+  });
+  const sosUsers = useMemo(() => new Set(sos.others.map((a) => a.userId)), [sos.others]);
 
   // Battery level rides along in presence while you share your location (where the browser tells us).
   const battery = useBattery(sharing);
@@ -378,30 +346,12 @@ export function LiveRoom({
     [live.presence, sharing, approximate, currentUserId],
   );
   const batteries = useMemo(() => {
-    const out: Record<string, { level: number; charging: boolean }> = {};
+    const out: Record<string, BatteryInfo> = {};
+    for (const l of Object.values(live.locations)) if (l.battery) out[l.userId] = l.battery;
     for (const [userId, p] of Object.entries(live.presence)) if (p.battery) out[userId] = p.battery;
     if (battery) out[currentUserId] = battery;
     return out;
-  }, [live.presence, battery, currentUserId]);
-
-  // Alert loudly the first time each SOS shows up, and say so when it's withdrawn.
-  const seenSos = useRef(new Map<string, string>());
-  useEffect(() => {
-    const current = new Map(sosAlerts.map((a) => [a.userId, a.name]));
-    for (const { userId, name } of sosAlerts) {
-      if (seenSos.current.has(userId)) continue;
-      toast.error(`${name} sent an SOS`, {
-        description: "Their location is on the map.",
-        duration: 20_000,
-        action: { label: "Show", onClick: () => setFocus({ kind: "member", id: userId, nonce: Date.now() }) },
-      });
-      vibrate([300, 150, 300, 150, 300]);
-    }
-    for (const [userId, name] of seenSos.current) {
-      if (!current.has(userId)) toast.success(`${name} is no longer sending an SOS`);
-    }
-    seenSos.current = current;
-  }, [sosAlerts]);
+  }, [live.locations, live.presence, battery, currentUserId]);
 
   // Chat: unread count while closed, and a toast for each new message from someone else.
   const [chatOpen, setChatOpen] = useState(false);
@@ -582,7 +532,7 @@ export function LiveRoom({
         setPlacing(true);
         setSnap("peek");
       }}
-      sos={!mySos ? <SosButton docked onSend={sendSos} /> : null}
+      sos={!sos.mine ? <SosButton docked stays={live.sosAvailable} onSend={sos.send} /> : null}
     />
   );
 
@@ -800,16 +750,16 @@ export function LiveRoom({
         avatars={<AvatarStack members={members} />}
       />
 
-      {(sosAlerts.length > 0 || mySos) && (
+      {(sos.others.length > 0 || sos.mine) && (
         <div
           className={cn(
             "pointer-events-none absolute inset-x-0 z-30 flex flex-col items-center gap-1.5 px-3 md:items-start md:pl-[calc(432px+0.5rem)] md:pr-20",
             navActive ? "top-[calc(max(0.75rem,env(safe-area-inset-top))+12rem)]" : "top-[calc(max(0.75rem,env(safe-area-inset-top))+3.5rem)]",
           )}
         >
-          {mySos && <MySosBanner sos={mySos} now={now} onCancel={cancelSos} />}
+          {sos.mine && <MySosBanner sos={sos.mine} delivered={sos.delivered} now={now} onCancel={() => void sos.cancel()} />}
           <SosAlerts
-            alerts={sosAlerts}
+            alerts={sos.others}
             me={myPosition}
             now={now}
             onShow={(userId) => {
@@ -901,7 +851,7 @@ export function LiveRoom({
                 }
               : undefined
           }
-          sos={!mySos ? <SosButton docked onSend={sendSos} /> : null}
+          sos={!sos.mine ? <SosButton docked stays={live.sosAvailable} onSend={sos.send} /> : null}
           onToggleMute={trip.navigation.toggleMute}
           onRecenter={() => setFollowing(true)}
           onOverview={() => {

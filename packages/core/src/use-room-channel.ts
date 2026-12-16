@@ -12,8 +12,8 @@ import {
 import type { EtaShare } from "@pinpoint/core/eta";
 import { fetchPolls, pollChangedSchema, type Poll } from "@pinpoint/core/polls";
 import { fetchReactions, reactionKey, reactionSchema, type Reaction } from "@pinpoint/core/reactions";
-import { parsePresence, shiftTimes, type PresenceExtras } from "@pinpoint/core/presence";
-import { friendlyError } from "@pinpoint/core/errors";
+import { parsePresence, shiftTimes, type PresenceExtras, type SosAlert } from "@pinpoint/core/presence";
+import { friendlyError, isNotSetUp } from "@pinpoint/core/errors";
 import {
   fetchLocations,
   locationRemovedSchema,
@@ -26,6 +26,7 @@ import { fetchPins, newerPin, pinRemovedSchema, pinRowSchema, type Pin } from "@
 import { getSupabase } from "@pinpoint/core/platform";
 import { openChannel } from "@pinpoint/core/realtime";
 import { getServerClockOffset, subscribeServerClock } from "@pinpoint/core/server-clock";
+import { activeSos, fetchSos, sosRemovedSchema, sosRowSchema } from "@pinpoint/core/sos";
 
 export type ChannelStatus = "connecting" | "live" | "offline";
 
@@ -44,6 +45,14 @@ export type RoomLive = {
   shareEta: (eta: EtaShare | null) => void;
   /** Change your own published extras; `undefined` values withdraw that item. */
   updatePresence: (patch: Partial<PresenceExtras>) => void;
+  /** Everyone's active SOS, by user id. */
+  sos: Record<string, SosAlert>;
+  /** Only those in the database; null until they've been loaded. */
+  storedSos: Record<string, SosAlert> | null;
+  /** False when SOS alerts aren't stored in the database (migration not run): they end with the app. */
+  sosAvailable: boolean;
+  /** Show your own SOS change right away. */
+  applySos: (userId: string, sos: SosAlert | null) => void;
   status: ChannelStatus;
   /** Emoji reactions on the pins you can see. */
   reactions: Reaction[];
@@ -101,6 +110,8 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
   const [pinsById, setPinsById] = useState<Record<string, Pin>>({});
   const [online, setOnline] = useState<ReadonlySet<string>>(EMPTY_SET);
   const [serverPresence, setPresence] = useState<Record<string, PresenceExtras>>({});
+  const [serverSos, setSos] = useState<Record<string, SosAlert> | null>(null);
+  const [sosAvailable, setSosAvailable] = useState(true);
   const clockOffset = useSyncExternalStore(subscribeServerClock, getServerClockOffset, () => 0);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [reactionsByKey, setReactionsByKey] = useState<Record<string, Reaction>>({});
@@ -144,6 +155,28 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       const rows = await fetchPins(roomId);
       if (cancelled) return;
       setPinsById(Object.fromEntries(rows.map((pin) => [pin.id, pin])));
+    };
+
+    // Counts changes, to notice one that arrives while the list is loading.
+    let sosChanges = 0;
+    const changeSos = (change: (prev: Record<string, SosAlert>) => Record<string, SosAlert>) => {
+      sosChanges++;
+      setSos((prev) => change(prev ?? {}));
+    };
+    const loadSos = async () => {
+      try {
+        let before: number;
+        let rows: Record<string, SosAlert>;
+        do {
+          before = sosChanges;
+          rows = await fetchSos(roomId);
+          if (cancelled) return;
+        } while (before !== sosChanges);
+        setSos(rows);
+        setSosAvailable(true);
+      } catch (err) {
+        if (!cancelled && isNotSetUp(err)) setSosAvailable(false);
+      }
     };
 
     // Chat is optional (its own migration); failing to load it never blocks the map.
@@ -190,6 +223,7 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     reloadPollsRef.current = schedulePolls;
 
     const load = async () => {
+      void loadSos();
       void loadMessages();
       void loadPolls();
       void loadReactions();
@@ -223,6 +257,14 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
           .on("broadcast", { event: "location_removed" }, ({ payload }) => {
             const parsed = locationRemovedSchema.safeParse(payload);
             if (parsed.success) setLocations((prev) => without(prev, parsed.data.user_id));
+          })
+          .on("broadcast", { event: "sos_changed" }, ({ payload }) => {
+            const parsed = sosRowSchema.safeParse(payload);
+            if (parsed.success) changeSos((prev) => ({ ...prev, [parsed.data.userId]: parsed.data.sos }));
+          })
+          .on("broadcast", { event: "sos_removed" }, ({ payload }) => {
+            const parsed = sosRemovedSchema.safeParse(payload);
+            if (parsed.success) changeSos((prev) => without(prev, parsed.data.user_id));
           })
           .on("broadcast", { event: "pin_upserted" }, ({ payload }) => {
             const parsed = pinRowSchema.safeParse(payload);
@@ -282,6 +324,7 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
       cancelled = true;
       channelRef.current = null;
       setPresence({});
+      setSos(null);
       setMessages([]);
       setMessagesLoaded(false);
       setReactionsByKey({});
@@ -313,6 +356,26 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     () =>
       Object.fromEntries(Object.entries(serverPresence).map(([id, extras]) => [id, shiftTimes(extras, -clockOffset)])),
     [serverPresence, clockOffset],
+  );
+  const storedSos = useMemo(
+    () =>
+      serverSos &&
+      Object.fromEntries(
+        Object.entries(serverSos).map(([id, { at, startedAt = at, ...sos }]) => [
+          id,
+          { ...sos, at: at - clockOffset, startedAt: startedAt - clockOffset },
+        ]),
+      ),
+    [serverSos, clockOffset],
+  );
+  const sos = useMemo(() => activeSos(storedSos, presence), [storedSos, presence]);
+  const applySos = useCallback(
+    (id: string, alert: SosAlert | null) =>
+      setSos((prev) => {
+        if (!alert) return prev && without(prev, id);
+        return { ...prev, [id]: shiftTimes({ sos: alert }, getServerClockOffset()).sos };
+      }),
+    [],
   );
   const etas = useMemo(() => {
     const out: Record<string, EtaShare> = {};
@@ -357,6 +420,10 @@ export function useRoomChannel(roomId: string, userId: string): RoomLive {
     etas,
     shareEta,
     updatePresence,
+    sos,
+    storedSos,
+    sosAvailable,
+    applySos,
     reactions,
     reactionsAvailable,
     applyReaction,

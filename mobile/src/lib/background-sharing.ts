@@ -4,9 +4,11 @@ import Storage from "expo-sqlite/kv-store";
 import * as TaskManager from "expo-task-manager";
 import { AppState, PermissionsAndroid, Platform } from "react-native";
 import { SEND_POLICY, type Fix } from "@pinpoint/core/geo/throttle";
-import { sendLocation, setSharing } from "@pinpoint/core/locations";
+import { sendBattery, sendLocation, setSharing } from "@pinpoint/core/locations";
 import { getSupabase } from "@pinpoint/core/platform";
 import { LocateError } from "@pinpoint/core/geo/locate-error";
+import { readBattery } from "./battery";
+import { createBatteryReport } from "./battery-report";
 import { fixFromPhone } from "./fix";
 import { createShareEngine, type Share } from "./share-engine";
 import { newStats, recordFailed, recordSent, type ShareStats } from "./share-stats";
@@ -88,6 +90,8 @@ const engine = createShareEngine({
   now: Date.now,
 });
 
+const batteryReport = createBatteryReport(sendBattery);
+
 // Must run when the JS bundle loads, not inside a component: index.ts imports this file first.
 TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TASK, async ({ data, error }) => {
   if (error) {
@@ -99,7 +103,9 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TASK, async ({ 
   const level = await batteryLevel();
   updateStats((s) => ({ ...s, fixes: s.fixes + fixes.length, battery: level ?? s.battery }));
   await engine.handle(fixes);
-  if (shares.get().length === 0) await stopUpdates();
+  if (shares.get().length === 0) return stopUpdates();
+  const battery = await readBattery();
+  if (battery) await batteryReport.report(shares.get().map((s) => s.roomId), battery);
 });
 
 // --- Starting and stopping --------------------------------------------------------------------
@@ -158,6 +164,7 @@ export async function startSharing(share: Share, userId: string): Promise<void> 
   await setSharing(share.roomId, userId, true);
   if (shares.get().length === 0) stats.set(newStats(Date.now(), await batteryLevel()));
   engine.forget(share.roomId);
+  batteryReport.forget(share.roomId);
   shares.set([...shares.get().filter((s) => s.roomId !== share.roomId), share]);
   try {
     await startUpdates();

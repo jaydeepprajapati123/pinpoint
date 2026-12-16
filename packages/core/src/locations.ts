@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Fix } from "@pinpoint/core/geo/throttle";
 import { getSupabase } from "@pinpoint/core/platform";
+import type { BatteryInfo } from "@pinpoint/core/presence";
 
 /** A member's last-known position, as shown on the map. */
 export type MemberLocation = {
@@ -12,6 +13,8 @@ export type MemberLocation = {
   speed: number | null;
   /** Server time of the update, ms since epoch. */
   updatedAt: number;
+  /** Stored with the position by phones, which can't publish it in presence while locked. */
+  battery?: BatteryInfo;
 };
 
 /** Shape of a member_locations row, both from a select and from the `location` broadcast. */
@@ -24,6 +27,8 @@ export const locationRowSchema = z
     heading: z.number().nullable(),
     speed_mps: z.number().nullable(),
     updated_at: z.string(),
+    battery_pct: z.number().min(0).max(100).nullish(),
+    is_charging: z.boolean().nullish(),
   })
   .transform(
     (row): MemberLocation => ({
@@ -34,6 +39,9 @@ export const locationRowSchema = z
       heading: row.heading,
       speed: row.speed_mps,
       updatedAt: Date.parse(row.updated_at),
+      ...(typeof row.battery_pct === "number" && {
+        battery: { level: row.battery_pct / 100, charging: row.is_charging ?? false },
+      }),
     }),
   );
 
@@ -47,7 +55,8 @@ const db = getSupabase;
 export async function fetchLocations(roomId: string): Promise<MemberLocation[]> {
   const { data, error } = await db()
     .from("member_locations")
-    .select("user_id, lat, lng, accuracy_m, heading, speed_mps, updated_at")
+    // Everything: naming the battery columns would fail where their migration hasn't been run.
+    .select("*")
     .eq("room_id", roomId);
   if (error) throw error;
   return data.map((row) => locationRowSchema.parse(row));
@@ -62,6 +71,17 @@ export async function sendLocation(roomId: string, fix: Fix): Promise<boolean> {
     p_accuracy_m: fix.accuracy,
     p_heading: fix.heading,
     p_speed_mps: fix.speed,
+  });
+  if (error) throw error;
+  return data;
+}
+
+/** Stores this phone's battery level with its position. False when there's no position yet. */
+export async function sendBattery(roomId: string, battery: BatteryInfo): Promise<boolean> {
+  const { data, error } = await db().rpc("update_my_battery", {
+    p_room_id: roomId,
+    p_pct: Math.round(battery.level * 100),
+    p_charging: battery.charging,
   });
   if (error) throw error;
   return data;

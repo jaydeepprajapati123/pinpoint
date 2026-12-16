@@ -2,7 +2,7 @@
 
 Build a native iOS + Android app with the same features as the web app, plus what the web can't do: sharing location with the phone locked, and push alerts. The web app stays live, and both use the same Supabase project, so web and mobile users can be in the same room.
 
-**Status:** Phases 0 to 4 are built but not yet tested on a phone (see [PHASE0](mobile/PHASE0.md), [PHASE1](mobile/PHASE1.md), [PHASE2](mobile/PHASE2.md), [PHASE3](mobile/PHASE3.md) and [PHASE4](mobile/PHASE4.md)). Based on the code on `main` and package versions checked on 14 Dec 2026.
+**Status:** Phases 0 to 5 are built but not yet tested on a phone (see [PHASE0](mobile/PHASE0.md), [PHASE1](mobile/PHASE1.md), [PHASE2](mobile/PHASE2.md), [PHASE3](mobile/PHASE3.md), [PHASE4](mobile/PHASE4.md) and [PHASE5](mobile/PHASE5.md)). Based on the code on `main` and package versions checked on 14 Dec 2026.
 
 ---
 
@@ -183,4 +183,4 @@ Defaults apply unless you change them.
 4. **Google sign-in:** *leave out of the first release*. It's off on the web by default, and this avoids the Apple sign-in work.
 5. **App name and ID:** "Pinpoint" may already be taken in the stores. The app ID can't change after release, so choose it before Phase 6.
 
-**Next step:** release the website, make a new Android build and test Phases 0 to 4 on a phone, then Phase 5.
+**Next step:** run the new migration and set up Firebase (see [PHASE5](mobile/PHASE5.md)), make a new Android build and test Phases 0 to 5 on two phones, then Phase 6.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EtaShare } from "./eta";
-import { parsePresence, shiftTimes } from "./presence";
+import { isLowBattery, parsePresence, roundBattery, shiftTimes } from "./presence";
 
 const eta: EtaShare = { pinId: "p1", arriveAt: 1_000_000, remainingM: 2000, mode: "car", sentAt: 400_000 };
 const sos = { at: 5, lat: 15.5, lng: 73.8, accuracy: 12 };
@@ -27,13 +27,22 @@ describe("parsePresence", () => {
   });
 });
 
+describe("battery", () => {
+  it("rounds to 5 % and warns at 20 %, unless it's charging", () => {
+    expect(roundBattery(0.22)).toBe(0.2);
+    expect(isLowBattery({ level: roundBattery(0.22), charging: false })).toBe(true);
+    expect(isLowBattery({ level: 0.1, charging: true })).toBe(false);
+    expect(isLowBattery({ level: 0.25, charging: false })).toBe(false);
+  });
+});
+
 describe("shiftTimes", () => {
   it("moves the ETA and SOS times and nothing else", () => {
     const convoy = { pinId: "p1", mode: "car", startedAt: 7 } as const;
-    const extras = { eta, sos, convoy, approximate: true };
+    const extras = { eta, sos: { ...sos, startedAt: 3 }, convoy, approximate: true };
     expect(shiftTimes(extras, 1_000)).toEqual({
       eta: { ...eta, arriveAt: eta.arriveAt + 1_000, sentAt: eta.sentAt + 1_000 },
-      sos: { ...sos, at: sos.at + 1_000 },
+      sos: { ...sos, at: sos.at + 1_000, startedAt: 1_003 },
       convoy,
       approximate: true,
     });

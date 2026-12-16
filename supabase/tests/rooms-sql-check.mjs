@@ -59,6 +59,16 @@ await db.exec(`
   grant execute on function realtime.topic() to authenticated;
   create function realtime.send(jsonb, text, text, boolean default true) returns void language sql as
     $$ insert into realtime.messages (topic, extension, event, payload, private) values ($3, 'broadcast', $2, $1, $4) $$;
+
+  -- pg_net: queues a request and later stores its answer. Here the requests are only kept.
+  create schema net;
+  create table net.sent (id bigint generated always as identity primary key, url text, body jsonb);
+  create table net._http_response (id bigint, status_code int, content text);
+  create function net.http_post(
+    url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}',
+    timeout_milliseconds int default 5000
+  ) returns bigint language sql as
+    $$ insert into net.sent (url, body) values ($1, $2) returning id $$;
 `);
 await db.exec(migration);
 
@@ -603,6 +613,185 @@ await rejects(
   assert.equal((await as(A, `delete from polls where id = $1 returning id`, [poll.id])).rows.length, 1);
   assert.equal((await db.query(`select count(*)::int as n from poll_votes where poll_id = $1`, [poll.id])).rows[0].n, 0);
   ok("room owner can delete a poll; its votes go with it");
+}
+
+// --- SOS, push notifications, arrivals and battery (20261215000000_sos_and_push.sql) ---
+{
+  const r = (await as(A, `select * from create_room('Trip')`)).rows[0];
+  await as(B, `select join_room($1)`, [r.code]);
+  const topic = `room:${r.id}`;
+  const token = (name) => `ExponentPushToken[${name}]`;
+  const register = (uid, name) => as(uid, `select register_push_token($1)`, [token(name)]);
+  const cast = async () =>
+    (await db.query(`select event, payload from realtime.messages where topic = $1 order by id desc limit 1`, [topic])).rows[0];
+  /** Notifications sent while `run` ran. */
+  const pushes = async (run) => {
+    const before = (await db.query(`select coalesce(max(id), 0) as id from net.sent`)).rows[0].id;
+    await run();
+    const { rows } = await db.query(`select id, url, body from net.sent where id > $1 order by id`, [before]);
+    return rows.map((row) => ({ id: row.id, url: row.url, ...row.body[0] }));
+  };
+
+  // Tokens
+  await register(A, "phoneA");
+  await register(B, "phoneB");
+  await register(B, "tabletB");
+  await register(C, "phoneC");
+  await rejects(as(A, `select * from push_tokens`), /permission denied/, "nobody can read push tokens");
+  await rejects(as(A, `select register_push_token('https://evil.example')`), /check constraint|violates/, "only Expo push tokens are accepted");
+  await rejects(as(A, `select send_push($1, $2, '{}')`, [r.id, C]), /permission denied/, "clients can't send notifications themselves");
+
+  // Chat
+  const [chat, ...more] = await pushes(() => as(A, `insert into messages (room_id, body) values ($1, 'Hi all')`, [r.id]));
+  assert.equal(more.length, 0);
+  assert.deepEqual(chat.to, [token("phoneB"), token("tabletB")]);
+  assert.equal(chat.title, "Trip");
+  assert.match(chat.body, /: Hi all$/);
+  assert.equal(chat.channelId, "chat");
+  assert.deepEqual(chat.data, { type: "chat", roomId: r.id, code: r.code });
+  ok("a message notifies everyone else in the room on all their phones, and no one outside it");
+  const [long] = await pushes(() => as(B, `insert into messages (room_id, body) values ($1, $2)`, [r.id, "x".repeat(500)]));
+  assert.ok(long.body.length < 250);
+  ok("long messages are cut short in notifications");
+
+  // Phones that are gone
+  await db.query(`insert into net._http_response values ($1, 200, $2)`, [
+    chat.id,
+    JSON.stringify({ data: [{ status: "ok", id: "x" }, { status: "error", message: "gone", details: { error: "DeviceNotRegistered" } }] }),
+  ]);
+  await db.query(`insert into net._http_response values ($1, 502, '<html>Bad gateway</html>')`, [long.id]);
+  await db.exec(`update push_tokens set updated_at = now() - interval '1 hour'`);
+  const [next] = await pushes(() => as(A, `insert into messages (room_id, body) values ($1, 'Again')`, [r.id]));
+  // The same statement that learns a phone is gone already leaves it out.
+  assert.deepEqual(next.to, [token("phoneB")]);
+  assert.equal((await db.query(`select count(*)::int as n from push_tokens where token = $1`, [token("tabletB")])).rows[0].n, 0);
+  ok("phones the push service says are gone are forgotten; a broken answer is ignored");
+
+  // SOS
+  await rejects(as(C, `select send_sos($1, 1, 1)`, [r.id]), /not_room_member/, "outsiders can't send an SOS to a room");
+  const [sos] = await pushes(() => as(A, `select send_sos($1, 12.5, 77.5, 8)`, [r.id]));
+  assert.deepEqual(sos.to, [token("phoneB")]);
+  assert.equal(sos.channelId, "sos");
+  assert.equal(sos.priority, "high");
+  assert.match(sos.body, /sent an SOS/);
+  assert.ok(!JSON.stringify(sos).includes("77.5"));
+  ok("an SOS notifies the others, without putting the position in the notification");
+  const raised = await cast();
+  assert.equal(raised.event, "sos_changed");
+  assert.deepEqual(Object.keys(raised.payload).sort(), ["accuracy_m", "lat", "lng", "started_at", "updated_at", "user_id"]);
+  assert.equal(raised.payload.user_id, A);
+  const columns = "user_id, lat, lng, accuracy_m, started_at, updated_at";
+  const active = (uid) => as(uid, `select ${columns} from sos_alerts where room_id = $1`, [r.id]).then((q) => q.rows);
+  assert.equal((await active(B))[0].lat, 12.5);
+  assert.equal((await active(C)).length, 0);
+  ok("the room sees an active SOS, outsiders don't");
+  assert.equal((await pushes(() => as(A, `select send_sos($1, 12.6, 77.5)`, [r.id]))).length, 0);
+  assert.equal((await as(A, `select move_sos($1, 12.7, 77.5)`, [r.id])).rows[0].move_sos, true);
+  const moved = (await active(B))[0];
+  assert.equal(moved.lat, 12.7);
+  assert.equal(moved.started_at.getTime(), (await db.query(`select started_at from sos_alerts where room_id = $1`, [r.id])).rows[0].started_at.getTime());
+  ok("moving an SOS updates the position without notifying again");
+  assert.equal((await as(B, `select move_sos($1, 0, 0)`, [r.id])).rows[0].move_sos, false);
+  await as(B, `select end_sos($1)`, [r.id]);
+  assert.equal((await active(B))[0].lat, 12.7);
+  ok("no one else can move or end your SOS");
+  await rejects(as(A, `update sos_alerts set lat = 0`), /permission denied/, "an SOS can't be written directly");
+  await rejects(as(A, `select pushed_at from sos_alerts`), /permission denied/, "bookkeeping columns can't be read");
+  const [safe] = await pushes(() => as(A, `select end_sos($1)`, [r.id]));
+  assert.match(safe.body, /is safe/);
+  assert.equal(safe.tag, sos.tag);
+  assert.notEqual(safe.channelId, "sos");
+  assert.deepEqual(await cast(), { event: "sos_removed", payload: { user_id: A } });
+  assert.equal((await active(B)).length, 0);
+  assert.equal((await db.query(`select lat from sos_alerts where room_id = $1`, [r.id])).rows[0].lat, null);
+  ok("saying you're safe ends it, replaces the notification and erases the position");
+  assert.equal((await as(A, `select move_sos($1, 1, 1)`, [r.id])).rows[0].move_sos, false);
+  ok("a late position can't bring an ended SOS back");
+  assert.equal((await pushes(() => as(A, `select send_sos($1, 1, 1)`, [r.id]))).length, 0);
+  assert.equal((await pushes(() => as(A, `select end_sos($1)`, [r.id]))).length, 0);
+  ok("raising it again right away shows in the room without ringing every phone");
+  await db.query(`update sos_alerts set pushed_at = now() - interval '2 minutes' where room_id = $1`, [r.id]);
+  assert.equal((await pushes(() => as(A, `select send_sos($1, 1, 1)`, [r.id]))).length, 1);
+  ok("a new SOS later notifies again");
+  await db.query(`update sos_alerts set updated_at = now() - interval '25 hours' where room_id = $1`, [r.id]);
+  assert.equal((await active(B)).length, 0);
+  ok("an SOS without news fades after a day");
+  await as(A, `select send_sos($1, 1, 1)`, [r.id]);
+
+  // Arrivals. 0.001 degrees of latitude is about 111 m.
+  await as(B, `update room_members set is_sharing = true where room_id = $1 and user_id = $2`, [r.id, B]);
+  await as(A, `insert into pins (room_id, lat, lng, title, visibility) values ($1, 10, 20, 'Café', 'room')`, [r.id]);
+  await as(A, `insert into pins (room_id, lat, lng, title) values ($1, 10, 20, 'Secret')`, [r.id]);
+  const go = (lat, accuracy = 10) =>
+    pushes(async () => {
+      await db.exec(`update member_locations set updated_at = now() - interval '1 minute'`);
+      assert.equal((await as(B, `select update_my_location($1, $2, 20, $3)`, [r.id, lat, accuracy])).rows[0].update_my_location, true);
+    });
+  assert.equal((await go(10)).length, 0);
+  ok("being at a pin when you start sharing isn't an arrival");
+  assert.equal((await go(10.001)).length, 0);
+  assert.equal((await go(10)).length, 0);
+  ok("wandering up to 150 m away isn't leaving");
+  assert.equal((await go(10.01)).length, 0);
+  assert.equal((await go(10, 500)).length, 0);
+  ok("a vague position isn't an arrival");
+  const arrived = await go(10.0001);
+  assert.equal(arrived.length, 1);
+  assert.deepEqual(arrived[0].to, [token("phoneA")]);
+  assert.match(arrived[0].body, / arrived at Café$/);
+  assert.equal(arrived[0].channelId, "arrivals");
+  ok("arriving at a shared pin notifies the others; private pins never do");
+  await go(10.01);
+  assert.equal((await go(10)).length, 0);
+  ok("coming back within ten minutes isn't announced again");
+  await go(10.01);
+  await db.exec(`update pin_visits set pushed_at = now() - interval '1 hour'`);
+  await as(A, `update pins set lat = 10.01 where room_id = $1 and title = 'Café'`, [r.id]);
+  assert.equal((await go(10.0101)).length, 0);
+  ok("moving a pin onto someone isn't an arrival");
+
+  // Battery
+  assert.equal((await as(B, `select update_my_battery($1, 15, false)`, [r.id])).rows[0].update_my_battery, true);
+  const charged = await cast();
+  assert.equal(charged.event, "location");
+  assert.equal(charged.payload.battery_pct, 15);
+  assert.equal(charged.payload.is_charging, false);
+  await go(10.02);
+  assert.equal((await cast()).payload.battery_pct, 15);
+  ok("the battery level is relayed with the position and kept when it changes");
+  assert.equal((await as(A, `select update_my_battery($1, 15, false)`, [r.id])).rows[0].update_my_battery, false);
+  ok("no battery level without a shared position");
+  await as(B, `update room_members set is_sharing = false where room_id = $1 and user_id = $2`, [r.id, B]);
+  assert.equal((await db.query(`select count(*)::int as n from pin_visits where user_id = $1`, [B])).rows[0].n, 0);
+  ok("stopping sharing forgets where you were");
+
+  // Phones changing hands, and leaving
+  await register(C, "phoneB");
+  assert.equal((await pushes(() => as(A, `insert into messages (room_id, body) values ($1, 'Hi')`, [r.id]))).length, 0);
+  ok("a phone that signs in as someone else stops getting the old account's notifications");
+  await as(A, `select unregister_push_token($1)`, [token("phoneC")]);
+  assert.equal((await db.query(`select count(*)::int as n from push_tokens where user_id = $1`, [C])).rows[0].n, 2);
+  ok("you can't unregister someone else's phone");
+  await as(C, `select unregister_push_token($1)`, [token("phoneC")]);
+  for (let i = 0; i < 12; i++) await register(C, `old${i}`);
+  assert.equal((await db.query(`select count(*)::int as n from push_tokens where user_id = $1`, [C])).rows[0].n, 10);
+  ok("only a person's newest ten phones are kept");
+  await as(A, `select leave_room($1)`, [r.id]);
+  const left = await db.query(`select payload from realtime.messages where topic = $1 and event = 'sos_removed' order by id desc limit 1`, [topic]);
+  assert.deepEqual(left.rows[0].payload, { user_id: A });
+  assert.equal((await active(B)).length, 0);
+  ok("leaving the room ends your SOS");
+
+  // Nothing depends on pg_net
+  await register(A, "phoneA");
+  await as(A, `select join_room($1)`, [r.code]);
+  await db.exec(`alter function net.http_post rename to broken`);
+  assert.equal((await as(B, `insert into messages (room_id, body) values ($1, 'Still here') returning id`, [r.id])).rows.length, 1);
+  await as(B, `select send_sos($1, 1, 1)`, [r.id]);
+  assert.equal((await active(A)).length, 1);
+  await db.exec(`drop schema net cascade`);
+  assert.equal((await as(B, `insert into messages (room_id, body) values ($1, 'And here') returning id`, [r.id])).rows.length, 1);
+  ok("messages and SOS still work when notifications can't be sent");
 }
 
 console.log("\nALL SQL TESTS PASSED");

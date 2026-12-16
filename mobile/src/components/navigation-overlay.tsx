@@ -29,6 +29,7 @@ export function NavigationOverlay({
   following,
   footerHeight,
   notice,
+  sosButton,
   who,
   onFooterHeight,
   onReport,
@@ -41,8 +42,9 @@ export function NavigationOverlay({
   /** The map moves along with you. */
   following: boolean;
   footerHeight: number;
-  /** A message from the room, shown under the next turn. */
+  /** SOS alerts and messages from the room, shown under the next turn. */
   notice: ReactNode;
+  sosButton: ReactNode;
   who: Who;
   onFooterHeight: (height: number) => void;
   /** Sends an update to the room's chat; undefined when chat isn't available. */
@@ -110,7 +112,8 @@ export function NavigationOverlay({
         style={{ bottom: footerHeight + CONTROLS_GAP }}
         pointerEvents="box-none"
       >
-        <View className="flex-row items-end gap-2" pointerEvents="box-none">
+        <View className="items-start gap-2" pointerEvents="box-none">
+          {sosButton}
           {speedKmh !== null && (
             <View
               accessible

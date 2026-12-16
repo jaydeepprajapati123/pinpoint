@@ -6,7 +6,8 @@ import { AppState, Platform } from "react-native";
 import type { Fix } from "@pinpoint/core/geo/throttle";
 import { LocateError } from "@pinpoint/core/geo/locate-error";
 import type { TripDevice } from "@pinpoint/core/use-trip";
-import { askForLocation } from "./background-sharing";
+import type { SosPosition } from "@pinpoint/core/sos";
+import { askForLocation, LocationBlockedError } from "./background-sharing";
 import { fixFromPhone } from "./fix";
 
 const KEEP_AWAKE_TAG = "pinpoint-navigation";
@@ -47,14 +48,32 @@ const navigationFix = (location: Location.LocationObject): Fix => {
   return { ...fix, heading: (fix.speed ?? 0) >= MIN_SPEED_FOR_HEADING ? fix.heading : null };
 };
 
+/** A recent position if there is one, otherwise a new one. */
+async function currentPosition() {
+  await requireLocation({ precise: false });
+  const recent = await Location.getLastKnownPositionAsync(RECENT_FIX);
+  return recent ?? (await Promise.race([Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }), timeout()]));
+}
+
+/** Where you are for an SOS: rather an old position than none. */
+export async function locateForSos(): Promise<SosPosition> {
+  let location: Location.LocationObject;
+  try {
+    location = await currentPosition();
+  } catch (err) {
+    const last = err instanceof LocationBlockedError ? null : await Location.getLastKnownPositionAsync().catch(() => null);
+    if (!last) throw new LocateError(messageOf(err));
+    location = last;
+  }
+  const { latitude: lat, longitude: lng, accuracy } = location.coords;
+  return { lat, lng, accuracy };
+}
+
 /** Position, voice and screen for directions and navigation, from the phone. */
 export const phoneDevice: TripDevice = {
   async locate() {
     try {
-      await requireLocation({ precise: false });
-      const recent = await Location.getLastKnownPositionAsync(RECENT_FIX);
-      const { coords } =
-        recent ?? (await Promise.race([Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }), timeout()]));
+      const { coords } = await currentPosition();
       return { lat: coords.latitude, lng: coords.longitude };
     } catch (err) {
       throw new LocateError(messageOf(err));

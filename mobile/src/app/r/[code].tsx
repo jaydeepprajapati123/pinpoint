@@ -13,13 +13,14 @@ import { useAppReturn } from "@/lib/use-app-return";
 
 /** Where invite links land: https://<site>/r/CODE and pinpoint://r/CODE. */
 export default function RoomRoute() {
-  const { code } = useLocalSearchParams<{ code: string }>();
+  // ?open=chat comes from a tapped notification.
+  const { code, open } = useLocalSearchParams<{ code: string; open?: string }>();
   const normalized = normalizeRoomCode(code);
   // Keyed so that following a different room code starts from a fresh join.
-  return <Room key={normalized} code={normalized} />;
+  return <Room key={normalized} code={normalized} openChat={open === "chat"} />;
 }
 
-function Room({ code }: { code: string }) {
+function Room({ code, openChat }: { code: string; openChat: boolean }) {
   const auth = useAuth();
   const validCode = isValidRoomCode(code);
   const join = useJoinRoom(code, validCode && auth.status === "ready" && auth.profile !== null);
@@ -64,11 +65,11 @@ function Room({ code }: { code: string }) {
     case "error":
       return <Message title="Couldn't open this room">{join.message}</Message>;
     case "ok":
-      return <JoinedRoom roomId={join.roomId} userId={auth.userId!} />;
+      return <JoinedRoom roomId={join.roomId} userId={auth.userId!} openChat={openChat} />;
   }
 }
 
-function JoinedRoom({ roomId, userId }: { roomId: string; userId: string }) {
+function JoinedRoom({ roomId, userId, openChat }: { roomId: string; userId: string; openChat: boolean }) {
   const { state, refresh } = useRoom(roomId);
 
   // useRoom loads once Realtime connects, which can be slow on a phone. Don't wait for it.
@@ -83,7 +84,15 @@ function JoinedRoom({ roomId, userId }: { roomId: string; userId: string }) {
     case "error":
       return <Message title="Couldn't load this room">{state.message}</Message>;
     case "ready":
-      return <RoomScreen room={state.room} members={state.members} userId={userId} refresh={refresh} />;
+      return (
+        <RoomScreen
+          room={state.room}
+          members={state.members}
+          userId={userId}
+          startInChat={openChat}
+          refresh={refresh}
+        />
+      );
   }
 }
 

@@ -39,6 +39,19 @@ type MemberLocationRow = {
   heading: number | null;
   speed_mps: number | null;
   updated_at: string;
+  /** Added by 20261215000000_sos_and_push.sql; missing before that migration runs. */
+  battery_pct?: number | null;
+  is_charging?: boolean | null;
+};
+
+type SosAlertRow = {
+  room_id: string;
+  user_id: string;
+  lat: number;
+  lng: number;
+  accuracy_m: number | null;
+  started_at: string;
+  updated_at: string;
 };
 
 export type PinIcon =
@@ -97,6 +110,8 @@ type PollVoteRow = {
   pin_id: string;
   voted_at: string;
 };
+
+type SosArgs = { p_room_id: string; p_lat: number; p_lng: number; p_accuracy_m: number | null };
 
 export type Database = {
   public: {
@@ -188,6 +203,12 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      sos_alerts: {
+        Row: SosAlertRow;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       messages: {
         Row: MessageRow;
         Insert: Pick<MessageRow, "room_id" | "body">;
@@ -226,6 +247,12 @@ export type Database = {
         };
         Returns: boolean;
       };
+      update_my_battery: { Args: { p_room_id: string; p_pct: number; p_charging: boolean }; Returns: boolean };
+      send_sos: { Args: SosArgs; Returns: undefined };
+      move_sos: { Args: SosArgs; Returns: boolean };
+      end_sos: { Args: { p_room_id: string }; Returns: undefined };
+      register_push_token: { Args: { p_token: string }; Returns: undefined };
+      unregister_push_token: { Args: { p_token: string }; Returns: undefined };
     };
     Enums: { [_ in never]: never };
     CompositeTypes: { [_ in never]: never };
